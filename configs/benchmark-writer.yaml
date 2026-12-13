@@ -1,0 +1,5 @@
+# An offline example for --split dev with examples/benchmark.jsonl.
+model: example/coastal-article
+request_ids:
+  - derived_topic_mirror/doc_32ebbd5f42beee68ec659339
+public_only: true

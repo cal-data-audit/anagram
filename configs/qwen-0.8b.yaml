@@ -1,0 +1,17 @@
+architecture: qwen3_5_text
+base: Qwen/Qwen3.5-0.8B-Base
+revision: dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68
+seed: 20261119
+batch_size: 32
+microbatch: 8
+learning_rate: 0.0001
+schedule_epochs: 3
+patience: 2
+minimum_improvement: 0.001
+rank: 16
+crop_seed: 81377
+crop_epochs: 2
+crop_learning_rate: 0.00002
+crop_microbatch: 8
+crop_rank: 8
+calibration_fpr: 0.01

@@ -1,0 +1,15 @@
+architecture: modernbert
+base: jhu-clsp/ettin-encoder-400m
+revision: 7662476d60abb071a5bd319c9f3074f3072c062d
+seed: 20261119
+batch_size: 32
+microbatch: 32
+learning_rate: 0.00003
+schedule_epochs: 6
+patience: 2
+minimum_improvement: 0.001
+crop_seed: 81377
+crop_epochs: 2
+crop_learning_rate: 0.000003
+crop_microbatch: 16
+calibration_fpr: 0.01

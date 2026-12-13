@@ -1,0 +1,6 @@
+include .gitattributes .gitignore
+recursive-include configs *.yaml
+recursive-include constraints *.txt
+recursive-include docs *.md
+include examples/input.txt examples/continuation.jsonl examples/responses.jsonl examples/benchmark.jsonl
+recursive-include tests *.py

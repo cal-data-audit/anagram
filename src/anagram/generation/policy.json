@@ -1,0 +1,10 @@
+{
+  "character_ngram_width": 4,
+  "human": 0.6,
+  "lexical_assisted": 0.375,
+  "semantic": 0.375,
+  "retrieval_depth": 10,
+  "superpal_weight": 0.5,
+  "bounded_copy_min_words": 4,
+  "quoted_copy_min_words": 2
+}
