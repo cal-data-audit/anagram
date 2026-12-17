@@ -25,10 +25,9 @@ htmlcov/
 *.bin
 *.log
 *.jsonl
-!examples/responses.jsonl
+!examples/training.jsonl
 !examples/continuation.jsonl
 !examples/benchmark.jsonl
-.cache/
 .cache*/
 raw/
 cache/
@@ -39,7 +38,6 @@ weights/
 data/
 .DS_Store
 private/
-restored/
 responses/
 results/
 tables/

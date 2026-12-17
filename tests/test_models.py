@@ -10,19 +10,44 @@ import pytest
 torch = pytest.importorskip("torch", reason="Install an Ettin or Qwen extra to run model tests")
 pytest.importorskip("numba")
 
+from anagram.detector.checkpoints import REVISIONS, checkpoint_path, config_path
 from anagram.detector.decode import _merge_short, _windows, path, sentence_vote
 from anagram.detector.inference import detect, score_batch
 from anagram.detector.qwen import QwenDetector, window_batch
 from anagram.preprocessing import Preprocessor
-from anagram.sources.readers import digest
 from anagram.training.common import Recipe, resume, save_progress
 from anagram.training.crops import crops_for
 from anagram.training.ettin import plateau
 from anagram.training.prepare import pack, unpack
 from anagram.training.targets import IGNORE, encode, prepare_document, window_targets
+from anagram.validation import digest
 
 ROOT = Path(__file__).parents[1]
 PROSE = (ROOT / "examples/input.txt").read_text().strip()
+
+
+@pytest.mark.parametrize("name", REVISIONS)
+def test_hub_download_includes_detector_and_backbone_configs(name, tmp_path, monkeypatch):
+    from huggingface_hub.utils import filter_repo_objects
+
+    def download(repo_id, *, revision, allow_patterns, **kwargs):
+        assert repo_id == "cal-data-audit/anagram-detector"
+        assert revision == REVISIONS[name]
+        paths = ["config.json", "backbone/config.json", "head.safetensors", "crf.json"]
+        assert list(filter_repo_objects(paths, allow_patterns=allow_patterns)) == paths
+        return str(tmp_path)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    assert checkpoint_path(name) == tmp_path
+
+
+def test_checkpoint_config_prefers_standard_name_and_supports_old_exports(tmp_path):
+    old = tmp_path / "model.json"
+    old.touch()
+    assert config_path(checkpoint_path(tmp_path)) == old
+    current = tmp_path / "config.json"
+    current.touch()
+    assert config_path(checkpoint_path(tmp_path)) == current
 
 
 class CharacterTokenizer:

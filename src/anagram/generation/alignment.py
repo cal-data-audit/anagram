@@ -15,7 +15,7 @@ class Alignment:
         self.tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
         self.model = (
             AutoModelForSequenceClassification.from_pretrained(
-                MODEL, revision=REVISION, torch_dtype=torch.bfloat16
+                MODEL, revision=REVISION, dtype=torch.bfloat16
             )
             .to(self.device)
             .eval()

@@ -13,8 +13,7 @@ from anagram.generation.label import Labeler, intervals
 from anagram.generation.router import Router
 from anagram.generation.run import assemble, configuration, run
 from anagram.generation.writer import writing
-from anagram.sources.readers import digest
-from anagram.sources.restore import request_digest
+from anagram.validation import digest, request_digest
 
 WRITER = "local/writer"
 REVIEWER = "local/reviewer"
@@ -36,7 +35,7 @@ def example():
         split="train",
         domain="Writing",
         group_id="group",
-        references=[],
+        added_month="2026-11",
         stages=["Choose a topic.", "Write [[anagram:parent]]"],
         prefix="",
         suffix="",
@@ -53,7 +52,7 @@ def reply(text, model=REVIEWER):
 
 def fixture(tmp_path):
     root = tmp_path / "training"
-    write_parquet(root / "requests/train-00000-of-00001.parquet", [example()])
+    write_parquet(root / "requests/train-2026-11.parquet", [example()])
     config = tmp_path / "plan.json"
     write_json(
         config,
@@ -164,6 +163,7 @@ def test_clause_boundaries_and_human_evidence():
 def test_ambiguous_quotes_use_numeric_anchors():
     text = "You run. You run. You run."
     payload = next(windows(text))[2]
+    assert set(payload) == {"window_text", "window_start", "window_stop", "anchors"}
     assert parse_starts(reply('{"starts":["You run"]}'), payload, True, REVIEWER) is None
     assert parse_starts(reply('{"starts":[6,3]}'), payload, False, REVIEWER) is None
     responses = iter([reply('{"starts":["You run"]}'), reply('{"starts":[3,6]}')])
@@ -191,7 +191,7 @@ def test_invalid_configuration_and_held_out_selection(tmp_path):
         {"request_ids": ["x", "x"]},
         {"reviewers": []},
         {"limit": 1, "request_ids": ["x"]},
-        {"public_only": "false"},
+        {"models": [WRITER]},
         {"unknown": 1},
     ):
         write_json(cfg, dict(model=WRITER, **settings))
@@ -214,18 +214,17 @@ def test_held_out_requests_come_from_originals_only(tmp_path, split):
         domain="prose",
         split=split,
         role="test" if split == "test" else "reporting",
-        references=[],
+        added_month="2026-11",
         text=text,
         sha256=digest(text),
         characters=len(text),
     )
     write_parquet(
-        root / f"data/{split}-00000-of-00001.parquet",
+        root / f"data/{split}-2026-11.parquet",
         [
             doc,
             dict(doc, document_id="e", origin="output"),
             dict(doc, document_id="f", role="calibration"),
-            dict(doc, document_id="g", references=["r"], text=None),
         ],
     )
     write_json(cfg, dict(model=WRITER, limit=1))
@@ -241,7 +240,7 @@ def test_held_out_requests_come_from_originals_only(tmp_path, split):
     assert text not in request["stages"][1]
     (row,) = pq.read_table(out / "generated.parquet").to_pylist()
     assert row["split"] == split and row["group_id"] == "g" and row["text"] == PROSE
-    for key in ("e", "f", "g"):
+    for key in ("e", "f", "absent"):
         write_json(cfg, dict(model=WRITER, request_ids=["derived_topic_mirror/" + key]))
         with pytest.raises(ValueError, match="eligible"):
             run(cfg, root, out, split=split)
@@ -258,7 +257,7 @@ def test_offline_evidence_segmentation_for_an_unannotated_source(tmp_path):
     req = example()
     req["evidence"] = [PROSE, "Another clause"]
     req["sha256"] = request_digest(req)
-    write_parquet(root / "requests/train-00000-of-00001.parquet", [req])
+    write_parquet(root / "requests/train-2026-11.parquet", [req])
     run(config, root, out)
     plan = json.loads((out / "requests.jsonl").read_text())
     assert plan["unsegmented_evidence"] == {"0": PROSE, "1": "Another clause"}
@@ -275,3 +274,29 @@ def test_offline_evidence_segmentation_for_an_unannotated_source(tmp_path):
     assert result["calls"] == 0 and result["retained"] == 1
     data = pq.read_table(out / "generated.parquet").to_pylist()
     assert data[0]["verdict"] == "Human"
+
+
+def test_multiple_writers_share_requests_and_require_paired_responses(tmp_path):
+    cfg, root, out = fixture(tmp_path)
+    models = ["local/first", "local/second"]
+    write_json(cfg, dict(models=models, request_ids=["req_a"]))
+    jobs = run(cfg, root, out)
+    assert jobs["jobs"] == 2 and jobs["requests"] == 1 and jobs["calls"] == 0
+    responses = tmp_path / "responses.jsonl"
+    obj = dict(request_id="req_a", outputs=["Topic", PROSE], ends=[len(PROSE)])
+    responses.write_text(json.dumps(obj))
+    with pytest.raises(ValueError, match="model"):
+        run(cfg, root, out, responses=responses)
+    responses.write_text(json.dumps(dict(obj, model=models[0])))
+    with pytest.raises(ValueError, match="exactly one"):
+        run(cfg, root, out, responses=responses)
+    responses.write_text("\n".join(json.dumps(dict(obj, model=m)) for m in reversed(models)))
+    result = run(cfg, root, out, responses=responses)
+    assert result["retained"] == 2 and result["excluded"] == result["calls"] == 0
+    rows = pq.read_table(out / "generated.parquet").to_pylist()
+    assert [r["generator"] for r in rows] == models
+    assert rows[0]["document_id"] != rows[1]["document_id"]
+    for bad in ([], "writer", ["a", "a"], ["  "], [None]):
+        write_json(cfg, dict(models=bad))
+        with pytest.raises(ValueError):
+            configuration(cfg)

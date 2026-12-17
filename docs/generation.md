@@ -1,121 +1,128 @@
 # Generate new examples
 
-The prepared datasets are ready to [train](training.md) and
-[evaluate](evaluation.md). Use generation to study a new writer, extend
-training or build a separate evaluation set. Run from `anagram/` in the
-[Ettin environment](training.md#ettin-on-cpu). Use a private output folder
-for each writer and split.
+Use this guide to try new writing models or extend your training set.
+The [monthly datasets](data.md) already include generated examples.
 
 ## Try local responses
 
-The first command plans a training request and writes `requests.jsonl`.
-The second labels a local response. Neither calls a provider.
+[Install Ettin or the generation tools](../README.md#install-options) and
+[download the training data](data.md#getting-the-data) including `requests/`.
+The included examples work without an API key.
+
+**1. Prepare the request.** From `anagram/`, run
 
 ```sh
-anagram generate --config configs/generator.yaml --output ../runs/writer
-anagram generate --config configs/generator.yaml \
-  --responses examples/responses.jsonl --output ../runs/writer
+anagram generate --config examples/training.yaml --output ../runs/writer
 ```
 
-The plan records the selected input hashes. `generated.parquet` contains
-the retained texts, verdicts and labeled spans. `outcomes.json` lists any
-exclusions. To try a continuation with human source material, run
+Open `../runs/writer/requests.jsonl` to see what the writer receives.
+
+**2. Label the saved response.** Use the same output folder to match it
+to the request.
 
 ```sh
-anagram generate --config configs/continuation.yaml \
+anagram generate --config examples/training.yaml \
+  --responses examples/training.jsonl --output ../runs/writer
+```
+
+Expect `"calls": 0` and `"retained": 1`. The labeled document is in
+`../runs/writer/generated.parquet`. Check `outcomes.json` for exclusions.
+
+## Try another task
+
+**Continue a human passage.** Matching may download MiniLM and SuperPAL
+on first use. Set `HF_HUB_OFFLINE=1` to use cached models only.
+
+```sh
+anagram generate --config examples/continuation.yaml \
   --responses examples/continuation.jsonl --output ../runs/continuation
 ```
 
-Matching runs on CPU by default. The first example with human evidence
-may download the pinned MiniLM and SuperPAL weights. Set `HF_HUB_OFFLINE=1`
-to use cached models only.
-
-## Select inputs
-
-Set `model` in the [writer config](../configs/generator.yaml). Choose
-`request_ids` in a fixed order, or use `limit` and an optional list of
-`tasks`. Sampling ranks eligible IDs by SHA-256 of `seed/request_id`.
-The defaults are one request, seed zero and `public_only: true`.
-Set `public_only: false` and supply `--cache` to include
-[restored fields](data.md#restore-publisher-material).
-
-* **Training** uses `anagram-training/requests/` by default. Each input
-  supplies the writing task, prompt stages, assembly instructions and
-  any human wording available to the writer. The reader substitutes
-  `[[anagram:source:0]]` with the first entry in `evidence`, and so on.
-  Use `examples(root, "train", table="requests", public_only=True)`
-  from `anagram.data` for assembled inputs.
-* **Benchmark** uses human originals from `anagram-bench/data/`. Choose
-  `--split dev` for development or `--split test` for held-out writing.
-  Dev generation excludes selection and calibration rows. Choose
-  `derived_topic_mirror` (default), `continuation`, `proofreading`,
-  `editorial_comment` or `iterative_revision`. A specific request ID has
-  the form `task/document_id`. The [recipes](../src/anagram/generation/benchmark.py)
-  construct the prompts from the chosen originals.
+**Create a separate evaluation example.** This command takes a human
+original from the [benchmark](data.md#getting-the-data) development split.
 
 ```sh
-anagram generate --split dev --config configs/benchmark-writer.yaml \
+anagram generate --split dev --config examples/benchmark.yaml \
   --responses examples/benchmark.jsonl --output ../runs/bench-dev
 ```
 
-Keep fresh outputs separate from the maintained snapshot. For an independent
-evaluation, choose controls disjoint from the source groups of the new
-outputs, keep dev and test separate and use identical IDs across detectors.
+For a custom benchmark, choose human controls from different source groups
+than the generated examples. Keep dev and test separate and score the same
+IDs across detectors.
 
-## Supply responses from your own writer
+## Choose writers and inputs
 
-Write one JSON object per `request_id` as in
-[responses.jsonl](../examples/responses.jsonl).
+Use `model` for one writer or `models` for several. Save this example
+as `../writers.yaml` to give two writers the same ten training requests.
 
-1. Run `stages` in order. Replace `[[anagram:parent]]` with the previous
-   cleaned reply. Save the writing from each reply in `outputs`, in order.
-2. Assemble the final reply with the given prefix and suffix and render it
-   using `document_text`. Supply `ends` as strictly increasing, exclusive
-   clause ends in the rendered text, counting all Unicode code points.
-   The last end must equal the length of the text.
-3. For each part listed under `unsegmented_evidence`, supply
-   `evidence_ends` mapping its key to clause ends in that rendered part.
-
-```python
-import json
-from pathlib import Path
-from anagram.sources.render import document_text
-
-request = json.loads(Path("../runs/writer/requests.jsonl").read_text(encoding="utf-8"))
-reply = json.loads(Path("examples/responses.jsonl").read_text(encoding="utf-8"))
-assembled = request["prefix"] + reply["outputs"][-1].strip() + request["suffix"]
-text = document_text("rendered_prose", assembled)
-assert reply["ends"][-1] == len(text)
+```yaml
+models:
+  - example/writer-a
+  - example/writer-b
+reviewers:
+  - anthropic/claude-haiku-5.5
+limit: 10
+seed: 202612
+max_calls: 100
 ```
 
-The filter requires at least 50 words of usable prose and rejects substantial
-copying in mirror tasks. The [matcher](../src/anagram/generation/clause_matcher.py)
-compares each output clause against the human wording available to the
-writer. It combines copy detection, character four-gram overlap and
-semantic alignment under the [label policy](../src/anagram/generation/policy.json).
-The [weighted AI share](inference.md#document-decisions) determines the verdict.
+```sh
+anagram generate --config ../writers.yaml --output ../runs/comparison
+```
+
+Choose `request_ids` for an exact list, or sample with `limit`, `seed`
+and optional `tasks`. By default the program selects one request with seed zero.
+
+* **Train** uses prepared prompts, assembly instructions and human source text.
+* **Dev and test** use [recipes](../src/anagram/generation/benchmark.py)
+  with IDs of the form `task/document_id`. Dev excludes selection and
+  calibration rows. Tasks include `derived_topic_mirror` (default),
+  `continuation`, `proofreading`, `editorial_comment` and `iterative_revision`.
+
+## Supply your own responses
+
+Write one JSON object per writer and `request_id`, one per line.
+For multiple writers, include the matching `model` ID on every line.
+Follow the [training](../examples/training.jsonl) or
+[continuation](../examples/continuation.jsonl) example.
+
+1. Run `stages` in order. Replace `[[anagram:parent]]` with the previous
+   cleaned reply. Save the cleaned replies in `outputs` in order.
+2. Join the prefix, final reply and suffix. Render the result with
+   `anagram.generation.render.document_text`. Save the end of each clause
+   in `ends`. Count Unicode characters up to but excluding the next clause.
+   Positions must increase and the last must equal the rendered length.
+3. For every `unsegmented_evidence` key, provide `evidence_ends` with
+   clause ends for that rendered part.
+
+Pass the file with `--responses` as in step 2. The filter requires at least
+50 words of usable prose and rejects substantial copying on mirror tasks.
+The [matcher](../src/anagram/generation/clause_matcher.py) compares each
+clause with the human source text. The [label policy](../src/anagram/generation/policy.json)
+assigns spans that determine the [verdict](inference.md#document-decisions).
+
+## Call a provider
+
+Only `--execute` sends requests to OpenRouter. Calls may cost money.
+
+1. Replace the example model IDs with supported IDs and generate a plan.
+2. Check which texts and replies the writers and reviewers will receive.
+3. Set `OPENROUTER_API_KEY` in your environment and repeat the command with `--execute`.
+
+Reviewers run in the listed order. Writers and reviewers share `max_calls`
+(default 12 uncached calls per run). The default `max_writer_tokens` is
+4,096 per attempt. Each run reuses cached replies and resets the call limit.
 
 ## Extend training
+
+With both datasets and the Ettin environment, try the labeled document
+from step 2 in a small [training run](training.md).
 
 ```sh
 anagram train --mode smoke --config configs/ettin-400m.yaml \
   --extra ../runs/writer/generated.parquet --output ../runs/extended-check
 ```
 
-Only outputs tied to training requests can extend training. The trainer
-checks group separation and exact text hashes against all splits. It also
-checks normalized text and processed passages where text is accessible.
-A full run with `--extra` requires all document fields, including test text
-for duplicate checks. Test labels stay outside the training path.
-
-## Optional provider calls
-
-`--execute` sends writing and reviewer prompts to OpenRouter and may incur
-charges. First inspect the plan and check that sending the selected text is
-permitted. Set `model` and `reviewers` to supported provider/model IDs.
-Supply `OPENROUTER_API_KEY` through the environment. The writer sees each
-stage in turn. Reviewers see source material and replies for editing and
-clause segmentation. The default `max_calls` is 12 uncached calls per
-invocation and `max_writer_tokens` is 4,096 per attempt. Repeating a run
-reuses cached responses and starts a new call allowance. Keep all outputs
-private.
+The trainer accepts only outputs tied to training requests. It checks
+source groups, exact text, normalized text and prepared passages for
+overlap across splits.

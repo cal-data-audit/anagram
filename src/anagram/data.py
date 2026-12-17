@@ -1,4 +1,4 @@
-"""Read Anagram's sorted Parquet shards. Missing text is never dropped implicitly."""
+"""Read complete monthly Parquet shards in stable release order."""
 
 from __future__ import annotations
 
@@ -7,71 +7,61 @@ import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .manifest import table_dir
-from .sources.restore import document_body, materialize_request, read_cache
+from .manifest import MONTH, load_manifest
+from .validation import document_body, validate_request
 
 
 def shards(root: Path, table: str, split: str) -> list[Path]:
-    paths = sorted(table_dir(root, table).glob(f"{split}-*-of-*.parquet"))
-    expected = [f"{split}-{i:05}-of-{len(paths):05}.parquet" for i in range(len(paths))]
-    if not paths or [p.name for p in paths] != expected:
-        raise FileNotFoundError(f"Missing or incomplete {table} shards for {split} in {root}")
+    """Use the revision's file list so a missing month cannot silently shrink a split."""
+    if table not in ("data", "requests") or split not in ("train", "dev", "test"):
+        raise ValueError("Unknown dataset table or split")
+    root = Path(root)
+    prefix = f"{table}/{split}-"
+    paths = sorted((root / table).glob(f"{split}-*.parquet"))
+    if not paths or any(not MONTH.fullmatch(p.stem[len(split) + 1 :]) for p in paths):
+        raise FileNotFoundError(f"Missing or invalid {table} shards for {split} in {root}")
+    if (root / "manifest.json").exists():
+        dataset = "anagram-training" if split == "train" else "anagram-bench"
+        info = load_manifest(root, dataset)
+        expected = sorted(r["path"] for r in info["files"] if r["path"].startswith(prefix))
+        if [p.relative_to(root).as_posix() for p in paths] != expected:
+            raise ValueError(f"Missing or unexpected {table} shards for {split} in {root}")
+        latest = paths[-1].stem[len(split) + 1 :]
+        updated = table == "data" and split in {"train", "test"}
+        if latest > info["version"] or (updated and latest != info["version"]):
+            raise ValueError(f"Shard dates disagree with the manifest in {root}")
     return paths
 
 
 def records(root, table, split, *, columns=None, batch_size=512):
-    """Iterate in release order, even when there are multiple shards."""
-    for path in shards(Path(root), table, split):
+    """Iterate in release order, including all months in the selected revision."""
+    for path in shards(root, table, split):
+        month = path.stem[len(split) + 1 :]
         for batch in pq.ParquetFile(path).iter_batches(batch_size=batch_size, columns=columns):
-            yield from batch.to_pylist()
+            for row in batch.to_pylist():
+                if columns is None and row["added_month"] != month:
+                    raise ValueError(f"Incorrect added_month in {path}")
+                yield row
 
 
-def require_fields(rows: Iterable[dict], values: dict):
-    wanted = set()
-    for row in rows:
-        wanted.update(row["references"])
-    missing = wanted - values.keys()
-    if missing:
-        raise ValueError(
-            f"Missing {len(missing):,} publisher fields. Run anagram restore and pass its cache. "
-            "See sources/restoration/files.csv in the dataset."
-        )
-
-
-def examples(root, split, *, cache=None, roles=None, origins=None, public_only=False, table="data"):
-    """Yield verified, ready-to-use documents or requests. Pass public_only=True for a subset."""
-    if table not in ("data", "requests"):
-        raise ValueError("Expected data or requests")
-    filters = {
-        k: set(values) for k, values in (("role", roles), ("origin", origins)) if values is not None
-    }
-    if filters and table != "data":
+def examples(root, split, *, roles=None, origins=None, table="data"):
+    """Yield verified, ready-to-use documents or requests."""
+    if (roles is not None or origins is not None) and table != "data":
         raise ValueError("Only documents have roles and origins")
-
-    def selected(row):
-        return all(row[key] in choices for key, choices in filters.items())
-
-    directory = Path(root)
-    values = {} if public_only else read_cache(directory, Path(cache) if cache else None)
-    if not public_only:
-        cols = ["references", *filters]
-        require_fields(
-            (r for r in records(directory, table, split, columns=cols) if selected(r)),
-            values,
-        )
-    for r in records(directory, table, split):
-        if not selected(r) or (public_only and r["references"]):
-            continue
-        if table == "data":
-            r["text"] = document_body(r, values)
-            yield r
+    for row in records(root, table, split):
+        if table == "requests":
+            validate_request(row)
         else:
-            yield materialize_request(r, values)
+            if roles is not None and row["role"] not in roles:
+                continue
+            if origins is not None and row["origin"] not in origins:
+                continue
+            document_body(row)
+        yield row
 
 
 @contextmanager

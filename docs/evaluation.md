@@ -1,110 +1,112 @@
 # Evaluate a detector
 
-Use [AnagramBench](data.md#getting-the-data) by itself. Run the commands from
-`anagram/`, with the dataset at `../anagram-bench` or pass `--benchmark PATH`.
-Give the detector only the text. Keep the gold labels for scoring.
+[Download AnagramBench](data.md#getting-the-data) to `../anagram-bench`.
+From `anagram/`, [score a checkpoint](#score-a-checkpoint) or
+[evaluate your own predictions](#use-your-own-detector).
 
 ## Score a checkpoint
 
-Use the [Ettin or Qwen environment](training.md#choose-an-environment).
-The default checkpoint is `anagram-0.4b`. Pass `--model anagram-0.8b` for
-Qwen or `--model PATH` for a local training export.
+In the [Ettin environment](../README.md#install-options), save the scores
+and generate a report.
 
 ```sh
-anagram evaluate --device cpu --cache ../private/fields \
+anagram score --output ../runs/scores
+anagram evaluate --predictions ../runs/scores --model anagram-0.4b \
   --output ../results/report.json --tables ../results/tables
 ```
 
-Full scoring requires [restored text](data.md#restore-publisher-material).
-Use `--available-only` in place of `--cache ../private/fields` to evaluate
-only the included text. This changes the source mix and the calibration
-population. The report records its scope, benchmark version, manifest hash,
-counts and metrics. Compare runs on the same snapshot and scope.
+Repeat `anagram score` to resume an interrupted run. The evaluator prints
+a summary and writes detailed results to `report.json` and CSV files in `tables/`.
 
-| Version 1.0.0 | Calibration originals | Calibration outputs | Test originals | Test outputs |
-| --- | ---: | ---: | ---: | ---: |
-| Full | 7,397 | 1,230 | 50,000 | 16,614 |
-| Included text | 5,577 | 923 | 38,011 | 13,940 |
+For Qwen, switch to the Qwen environment and use `--model anagram-0.8b`
+in both commands. Use a fresh scores directory for each model and revision.
 
-A full CPU run can take considerable time. For restartable scoring, write
-predictions to your own directory. Repeat the first command after an
-interruption. Use a fresh directory for a different model, scope or snapshot.
-
-```sh
-anagram score --cache ../private/fields --output ../runs/scores
-anagram evaluate --predictions ../runs/scores --model anagram-0.4b \
-  --cache ../private/fields --output ../results/report.json
-```
+For a single run without saving predictions, use
+`anagram evaluate --output ../results/report.json`.
 
 ## Use your own detector
 
-For external predictions the base package is sufficient. Install it in
-a Python 3.12 environment with `python -m pip install -c constraints/base.txt .`.
-Write two Parquet files. Row order is arbitrary. IDs must be unique and
-match the chosen scope exactly.
+Install the base package with `python -m pip install .`. Give your detector
+only the document text. Higher scores should indicate more AI involvement.
+Save two Parquet files with one row per `document_id` and a finite numeric
+`score`. Row order is arbitrary.
 
-| File | Required rows | Columns |
-| --- | --- | --- |
-| `calibration.parquet` | Original controls or all rows with `role == "calibration"` in dev | `document_id` and `score` |
-| `test.parquet` | Every test row in scope | `document_id` and `score`, optionally `verdict` and `sentence_confusion` |
+| File | Rows to score in `2026-11` |
+| --- | --- |
+| `calibration.parquet` | All 8,627 dev rows with `role == "calibration"`, or just the 7,397 human originals among them |
+| `test.parquet` | All 66,614 test documents |
 
-Use a finite numeric score with higher values for more AI involvement.
-Include `verdict` for native decisions, using `Human`, `Mixed` or `AI`.
-Omit that column for score-only systems. This adapter takes a function that
-returns one numeric score for a string.
+Scoring all calibration rows lets the evaluator fit three-way verdicts.
+To report your detector's own verdicts too, add a `verdict` column to
+`test.parquet` with values `Human`, `Mixed` or `AI`.
+
+To create the files from Python, replace the first import with your
+scoring function.
 
 ```python
+from my_detector import predict
 from pathlib import Path
 from anagram.data import examples, write_parquet
 
-
-def score_my_detector(predict):
-    root = Path("../anagram-bench")
-    for split, role in [("dev", "calibration"), ("test", "test")]:
-        docs = examples(root, split, roles={role}, public_only=True)
-        rows = [{"document_id": r["document_id"], "score": float(predict(r["text"]))} for r in docs]
-        write_parquet(Path("../runs/mine") / f"{role}.parquet", rows)
+root = Path("../anagram-bench")
+output = Path("../runs/mine")
+for split, role in [("dev", "calibration"), ("test", "test")]:
+    rows = []
+    for doc in examples(root, split, roles={role}):
+        score = float(predict(doc["text"]))
+        rows.append({"document_id": doc["document_id"], "score": score})
+    write_parquet(output / f"{role}.parquet", rows)
 ```
 
-Call `score_my_detector` with your scoring function, then run
+Once both files are in `../runs/mine`, run
 
 ```sh
-anagram evaluate --predictions ../runs/mine --model mine --available-only
+anagram evaluate --predictions ../runs/mine --model mine
 ```
-
-For the full benchmark, replace `public_only=True` with
-`cache=Path("../private/fields")` in the adapter and omit `--available-only`.
-Document metrics require only the IDs and scores once predictions exist.
 
 ## Interpret the metrics
 
-* **False positives** count flags on human originals. **AI recall** and
-  **Mixed flagged** use outputs with the respective reference verdict.
-  Some outputs have a Human verdict and stay outside the original controls.
-  Native flags count Mixed and AI decisions.
-* **Calibration** uses only the dev calibration role. At budget `b` the
-  cutoff allows at most `floor(b × N)` flags among `N` calibration originals.
-  Scores must strictly exceed the cutoff. Ties stay together. A smaller
-  budget can reduce recall. The observed test FPR can differ from the budget.
-  Set `--budget 0.001` for 0.1%. The default is 1%.
-* **Three-way decisions** use the same lower cutoff. When calibration output
-  scores are present, the upper cutoff maximizes macro-F1 on those outputs.
-  Ties favor the lower candidate. Document macro-F1 covers writer outputs.
-  Each of the three classes has equal weight. A class with no gold or
-  predicted examples contributes zero.
-* **AUROC** compares AI to all Human verdicts. The JSON also gives AUROC
-  against originals alone, task and generator breakdowns, and denominators.
+**Native** counts the detector’s Mixed and AI verdicts as flags.
+**Dev cutoff** flags scores strictly above a threshold fitted on human
+originals in the calibration split. Tied scores stay together.
+
+| Column | Question it answers |
+| --- | --- |
+| Test FPR | What fraction of human originals did the detector flag by mistake? |
+| Mixed flagged | What fraction of outputs labeled Mixed did it flag? |
+| AI recall | What fraction of outputs labeled AI did it flag? |
+
+The false positive budget sets a limit on the 7,397 calibration originals.
+The test rate can differ. For example, tightening the budget for Ettin 0.4B
+on `2026-11` reduced false positives and recall.
+
+| Budget on `anagram evaluate` | Max. calibration flags | Test FPR | Mixed flagged | AI recall |
+| --- | ---: | ---: | ---: | ---: |
+| `--budget 0.01` (default) | 73 | 0.54% | 90.13% | 99.90% |
+| `--budget 0.001` | 7 | 0.04% | 30.62% | 97.76% |
+
+Compare detectors at the same budget and dataset revision.
+
+* **Macro-F1** gives equal weight to Human, Mixed and AI on writer outputs.
+  Some outputs are labeled Human. Only originals count toward the false
+  positive rate. A class absent from both labels and predictions scores zero.
+* **Fitted document** uses the dev cutoff to separate Human from the other
+  verdicts. The upper cutoff separates Mixed from AI and maximizes macro-F1
+  on calibration outputs. Ties favor the lower cutoff.
+* **AUROC** measures how often an AI document scores above a Human document,
+  with half credit for ties. The JSON also reports AUROC against originals
+  alone and results by task and generator.
 
 ## Optional sentence scores
 
-Use the shared [preprocessor](inference.md#which-text-was-assessed) and
-[character projection](../src/anagram/attribution.py). On each prepared
-passage, count only non-whitespace characters with unambiguous reference
-labels. Keep sentences with a strict reference majority. A prediction
-without a majority counts as an error.
+Use the [preprocessor](inference.md#which-text-was-assessed) and
+[character projection](../src/anagram/attribution.py). Count non-whitespace
+characters with unambiguous reference labels. Keep sentences where one
+reference label has a strict majority. A prediction without a majority
+counts as an error.
 
-For every test output, supply `sentence_confusion` as 12 nonnegative integers
-in row-major order. Rows are H, AA and AG. Columns are H, AA, AG and no
-majority. Use null for originals. The evaluator reconstructs reference
-counts per document from the gold spans. Pass `--cache` for restored text
-when needed. It pools counts before computing sentence macro-F1.
+In `test.parquet`, set `sentence_confusion` to null for originals.
+For each writer output, flatten a 3 × 4 table into 12 nonnegative integers,
+one row at a time. Rows are the reference labels H, AA and AG. Columns are
+the predicted labels H, AA, AG and no majority. The evaluator checks the
+row totals against the reference spans and pools counts for sentence macro-F1.

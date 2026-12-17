@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from ..data import write_json
-from ..sources.readers import digest
+from ..validation import digest
 from .settings import MODEL_TIMEOUT
 
 API = "https://openrouter.ai/api/v1/chat/completions"

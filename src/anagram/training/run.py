@@ -14,6 +14,7 @@ import transformers
 from huggingface_hub import constants, snapshot_download
 
 from ..data import shards, write_json
+from ..manifest import training_manifests
 from ..preprocessing import VERSION
 from .calibrate import fit_decoder
 from .common import Recipe
@@ -75,8 +76,6 @@ def run(
     benchmark: Path,
     output: Path,
     *,
-    train_cache=None,
-    bench_cache=None,
     mode="full",
     workers=4,
     device="cpu",
@@ -85,10 +84,11 @@ def run(
 ):
     import fcntl
 
-    if mode not in ("smoke", "available", "full") or workers < 1:
+    if mode not in ("smoke", "full") or workers < 1:
         raise ValueError("Check training mode and worker count")
     if any(output.resolve().is_relative_to(d.resolve()) for d in (training, benchmark)):
         raise ValueError("Choose a work directory outside both datasets")
+    train_info, _ = training_manifests(training, benchmark)
     cfg = Recipe.load(config, mode == "smoke")
     device = torch.device("cpu" if prepare_only else device)
     if device.type == "cuda":
@@ -105,6 +105,7 @@ def run(
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         identity = {
             "recipe": asdict(cfg),
+            "revision": train_info["version"],
             "inputs": input_hash(training, benchmark, extra),
             "mode": mode,
             "preprocessing": VERSION,
@@ -145,8 +146,6 @@ def run(
                 base,
                 training,
                 benchmark,
-                train_cache=train_cache,
-                bench_cache=bench_cache,
                 workers=workers,
                 mode=mode,
                 epochs=cfg.crop_epochs,

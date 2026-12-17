@@ -194,5 +194,5 @@ def export(model, tokenizer, cfg, dest, epoch, score):
             {k: v.detach().cpu().contiguous() for k, v in model.heads.state_dict().items()},
             folder / "head.safetensors",
         )
-        write_json(folder / "model.json", meta)
+        write_json(folder / "config.json", meta)
         folder.rename(dest)

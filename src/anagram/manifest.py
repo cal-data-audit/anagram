@@ -4,23 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from .validation import check
 
+MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 ROLES = {
     "train": {"train"},
     "dev": {"selection", "calibration", "reporting", "development"},
     "test": {"test"},
 }
-
-
-def table_dir(root, table):
-    if table == "restoration":
-        return Path(root) / "sources" / "restoration"
-    if table not in ("data", "requests"):
-        raise ValueError(f"Unknown dataset table {table}")
-    return Path(root) / table
 
 
 def manifest_hash(root):
@@ -30,26 +24,16 @@ def manifest_hash(root):
 def _population(split, spec):
     roles = spec.get("roles") if isinstance(spec, dict) else None
     check(isinstance(roles, dict) and roles.keys() == ROLES[split], f"Invalid {split} roles")
-    included = spec.get("included")
-    check(
-        isinstance(included, dict) and included.keys() == roles.keys(), f"Invalid {split} coverage"
-    )
-    kinds = {"original", "output"}
     for role, counts in roles.items():
-        available = included[role]
         check(
             isinstance(counts, dict)
-            and isinstance(available, dict)
-            and counts.keys() == available.keys() == kinds
-            and all(type(d[k]) is int for k in kinds for d in (counts, available))
-            and all(0 <= available[k] <= counts[k] for k in kinds),
+            and counts.keys() == {"original", "output"}
+            and all(type(n) is int and n >= 0 for n in counts.values()),
             f"Invalid {role} counts in manifest",
         )
     if split == "train":
         check(
-            type(spec.get("requests")) is int
-            and type(spec.get("included_requests")) is int
-            and 0 <= spec["included_requests"] <= spec["requests"],
+            type(spec.get("requests")) is int and spec["requests"] >= 0,
             "Invalid request counts in manifest",
         )
 
@@ -62,9 +46,9 @@ def load_manifest(root, dataset):
         isinstance(info, dict)
         and info.get("dataset") == dataset
         and type(info.get("schema_version")) is int
-        and info["schema_version"] == 1
+        and info["schema_version"] == 2
         and isinstance(info.get("version"), str)
-        and info["version"].strip()
+        and MONTH.fullmatch(info["version"])
         and isinstance(info.get("files"), list),
         f"Unexpected dataset or manifest format in {path}",
     )
@@ -76,9 +60,16 @@ def load_manifest(root, dataset):
     return info
 
 
-def role_counts(manifest, role, *, available_only=False):
+def training_manifests(training, benchmark):
+    """Pair training examples with the development data from the same release."""
+    train = load_manifest(training, "anagram-training")
+    bench = load_manifest(benchmark, "anagram-bench")
+    check(train["version"] == bench["version"], "Choose matching training and benchmark revisions")
+    return train, bench
+
+
+def role_counts(manifest, role):
     """Return document and human-original counts for one scoring or fitting role."""
     split = role if role in ("train", "test") else "dev"
-    section = "included" if available_only else "roles"
-    counts = manifest["splits"][split][section][role]
+    counts = manifest["splits"][split]["roles"][role]
     return counts["original"] + counts["output"], counts["original"]

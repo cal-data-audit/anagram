@@ -1,4 +1,4 @@
-"""Validate the public release with or without access to the publisher archives."""
+"""Check file integrity, source credits, labels and separation across splits."""
 
 from __future__ import annotations
 
@@ -15,10 +15,7 @@ import pyarrow.parquet as pq
 from .data import records
 from .fingerprints import identities, workers_for_checks
 from .manifest import load_manifest
-from .sources.cache import sources
-from .sources.readers import digest
-from .sources.restore import document_body, materialize_request, read_cache, references
-from .validation import check, validate_spans
+from .validation import check, digest, document_body, validate_request, validate_spans
 
 TABLES = ("data", "sources", "requests")
 
@@ -86,52 +83,34 @@ def catalogue(root):
     return lookup
 
 
-def check_requests(root, spec, values, locators, credits, partition, used):
+def check_requests(root, spec, credits, partition):
     ids = set()
-    public = ready = 0
     for r in records(root, "requests", "train"):
         k = r["request_id"]
         check(k not in ids and r["split"] == "train", f"Invalid request {k}")
         ids.add(k)
-        refs = set(r["references"])
-        used.update(refs)
-        parts = [*r["stages"], r["prefix"], r["suffix"], r["mirror"], *r["evidence"]]
-        check(
-            {field for text in parts for field in references(text)} == refs
-            and refs <= locators.keys(),
-            f"Incorrect fields for request {k}",
-        )
         check(credits.get(r["source_record"]) == r["source_id"], f"Missing source credit for {k}")
+        check(r["prompt_source"], f"Missing prompt credit for {k}")
         check(
             len(r["evidence"]) == len(r["evidence_records"]),
             f"Invalid evidence count for {k}",
         )
         check(set(r["evidence_records"]) <= credits.keys(), f"Missing evidence credit for {k}")
-        public += not refs
-        if refs <= values.keys():
-            req = materialize_request(r, values)
-            for i, stage in enumerate(req["stages"]):
-                check(
-                    stage.count("[[anagram:parent]]") == int(i > 0),
-                    f"Invalid parent reference for {k}",
-                )
-            ready += 1
+        validate_request(r)
         partition.groups.add(r["group_id"])
         partition.records.update([r["source_record"], *r["evidence_records"]])
     check(
-        len(ids) == spec["requests"] and public == spec["included_requests"],
+        len(ids) == spec["requests"],
         "Incorrect training request counts",
     )
-    return {"requests": len(ids), "verified_requests": ready}
+    return {"requests": len(ids), "verified_requests": len(ids)}
 
 
-def verify_split(root, split, spec, values, locators, credits, used, pool, deep):
+def verify_split(root, split, spec, credits, pool, deep):
     part = Partition()
     totals = Counter()
-    included = Counter()
     fit = set()
     last = -1
-    ready = 0
     texts = []
     for row in records(root, "data", split):
         k = row["document_id"]
@@ -171,45 +150,35 @@ def verify_split(root, split, spec, values, locators, credits, used, pool, deep)
             check(
                 task
                 and row["generator"]
+                and row["prompt_source"]
                 and type(seen) is bool
                 and part.tasks.setdefault(task, seen) == seen,
                 f"Inconsistent task or generator metadata for {k}",
             )
         else:
-            check(row["generator"] is None and len(keys) == 1, f"Invalid original in {k}")
-        refs = set(row["references"])
-        check(
-            refs <= locators.keys() and references(row["template"] or "") == refs,
-            f"Undeclared source field in {k}",
-        )
-        check(
-            (row["text"] is None) == bool(refs) and (row["template"] is None) == (not refs),
-            f"Inconsistent document representation in {k}",
-        )
-        used.update(refs)
-        included[role, origin] += not refs
-        if refs <= values.keys():
-            body = document_body(row, values)
-            ready += 1
-            if deep:
-                texts.append(body)
-                if len(texts) == 2048:
-                    part.fingerprints.update(identities(texts, pool))
-                    texts.clear()
+            check(
+                row["generator"] is None and row["prompt_source"] is None and len(keys) == 1,
+                f"Invalid original in {k}",
+            )
+        body = document_body(row)
+        if deep:
+            texts.append(body)
+            if len(texts) == 2048:
+                part.fingerprints.update(identities(texts, pool))
+                texts.clear()
     if texts:
         part.fingerprints.update(identities(texts, pool))
-    for key, counts in (("roles", totals), ("included", included)):
-        for role, expected in spec[key].items():
-            check(
-                all(counts[role, kind] == n for kind, n in expected.items()),
-                f"Invalid {role} {key} counts",
-            )
-    report = {"documents": len(part.ids), "verified_texts": ready, "tasks": len(part.tasks)}
+    for role, expected in spec["roles"].items():
+        check(
+            all(totals[role, kind] == n for kind, n in expected.items()),
+            f"Invalid {role} counts",
+        )
+    report = {"documents": len(part.ids), "verified_texts": len(part.ids), "tasks": len(part.tasks)}
     if split == "train":
-        report.update(check_requests(root, spec, values, locators, credits, part, used))
+        report.update(check_requests(root, spec, credits, part))
     report["groups"] = len(part.groups)
     if deep:
-        report["preprocessed"] = ready
+        report["preprocessed"] = len(part.ids)
     return part, report
 
 
@@ -217,13 +186,11 @@ def verify(
     training=None,
     benchmark=None,
     *,
-    cache=None,
     deep=False,
     near_duplicates=False,
-    require_complete=False,
     workers=4,
 ):
-    """Validate accessible fields. Word overlap requires all document fields."""
+    """Validate a single snapshot or a matching pair of training and benchmark snapshots."""
     if near_duplicates:
         if not benchmark:
             raise ValueError("Use --benchmark to compare two or more splits")
@@ -244,43 +211,28 @@ def verify(
                 continue
             root = Path(directory)
             manifest = verify_manifest(root, name)
-            _, locators = sources([root])
-            credits = catalogue(root)
-            values = read_cache(root, Path(cache) if cache else None)
-            missing = len(locators) - len(values)
-            if require_complete and missing:
-                raise ValueError(
-                    f"Missing {missing:,} publisher fields for {name}. Run anagram restore first."
+            for previous in result["datasets"].values():
+                check(
+                    previous["version"] == manifest["version"], "Choose matching dataset revisions"
                 )
+            credits = catalogue(root)
             result["datasets"][name] = {
+                "version": manifest["version"],
                 "verified_files": len(manifest["files"]),
-                "missing_fields": missing,
             }
-            used = set()
             for split in splits:
                 print(f"Checking {split}", file=sys.stderr, flush=True)
                 part, report = verify_split(
-                    root,
-                    split,
-                    manifest["splits"][split],
-                    values,
-                    locators,
-                    credits,
-                    used,
-                    pool,
-                    deep,
+                    root, split, manifest["splits"][split], credits, pool, deep
                 )
                 result["splits"][split] = report
                 for earlier, other in partitions.items():
                     part.separate(other)
                     result["disjoint_pairs"].append([earlier, split])
                 partitions[split] = part
-            check(used == locators.keys(), f"Unreferenced source fields in {name}")
             referenced = set().union(*(partitions[s].records for s in splits))
             check(referenced == credits.keys(), f"Unreferenced source records in {name}")
     if near_duplicates:
-        if any(s["verified_texts"] != s["documents"] for s in result["splits"].values()):
-            raise ValueError("Restore all document fields before checking for near duplicates")
         print("Checking cross-split word overlap", file=sys.stderr, flush=True)
-        result["near_duplicates"] = check_near_duplicates(training, benchmark, cache)
+        result["near_duplicates"] = check_near_duplicates(training, benchmark)
     return result

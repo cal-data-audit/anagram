@@ -9,7 +9,7 @@ from itertools import batched
 
 from .preprocessing import Preprocessor
 from .preprocessing.trace import PROSE_TYPOGRAPHY
-from .sources.readers import digest
+from .validation import digest
 
 
 def normalized(text):

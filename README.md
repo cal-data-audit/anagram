@@ -1,68 +1,67 @@
 # Anagram
 
-Anagram labels English prose as **human**, **AI-assisted** or **AI-generated**
-and combines those spans into a document verdict. See the
-[research report](https://anagram.cal-data-audit.org/) for the methods and results.
+Anagram labels passages of English prose as human, AI-assisted or AI-generated.
+It gives each document a **Human**, **Mixed** or **AI** verdict.
 
-| Goal | What to get |
+[Research report](https://anagram.cal-data-audit.org/) ·
+[Models](https://huggingface.co/cal-data-audit/anagram-detector) ·
+[Training data](https://huggingface.co/datasets/cal-data-audit/anagram-training) ·
+[Benchmark](https://huggingface.co/datasets/cal-data-audit/anagram-bench) ·
+[Source corpus](https://huggingface.co/datasets/cal-data-audit/anagram-corpus)
+
+## Try it on CPU
+
+You’ll need Linux, Git and Python 3.12.
+
+```sh
+git clone https://github.com/cal-data-audit/anagram.git
+cd anagram
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install '.[ettin]'
+anagram detect examples/input.txt
+```
+
+The first run downloads Ettin 0.4B and a language identification model.
+Anagram scores the text locally. The sample result includes these fields.
+
+```json
+{"status": "ready", "verdict": "AI", "ai_share": 1.0}
+```
+
+An [AI share](docs/inference.md#document-decisions) of 1.0 means the model
+labeled all assessed text as AI-generated. To try your own file, replace
+`examples/input.txt` with a UTF-8 file containing at least 50 words of English prose.
+
+## Guides
+
+* [Score a document](docs/inference.md) and highlight passages.
+* [Evaluate a detector](docs/evaluation.md) on AnagramBench using Anagram or your own predictions.
+* [Train Ettin or Qwen](docs/training.md) starting with a small CPU run.
+* [Generate examples](docs/generation.md) with your own writing models.
+
+The [monthly datasets](docs/data.md) include full texts and labels.
+Use `2026-11` for the research snapshot. The source corpus and generation
+tools are optional.
+
+## Install options
+
+Run commands from `anagram/`. Ettin and Qwen require different Transformers
+versions, so install them in separate environments.
+
+| Task | Install |
 | --- | --- |
-| [Detect authorship](docs/inference.md) | This package and a [checkpoint](https://huggingface.co/CoderBak/anagram-detectors) |
-| [Evaluate a detector](docs/evaluation.md) | [AnagramBench](https://huggingface.co/datasets/CoderBak/anagram-bench) |
-| [Train a detector](docs/training.md) | [Training data](https://huggingface.co/datasets/CoderBak/anagram-training) and the matching benchmark development split |
-| [Generate new examples](docs/generation.md) | Training requests or benchmark originals, depending on the split |
+| Read data, verify files or evaluate saved scores | `python -m pip install .` |
+| Ettin 0.4B, including generation and overlap checks | `python -m pip install '.[ettin]'` |
+| Qwen 0.8B on CPU | `python -m pip install '.[qwen-cpu]'` |
+| Qwen 0.8B on CUDA | `python -m pip install '.[qwen]'` |
+| Generation only | `python -m pip install '.[generation]'` |
+| Near-duplicate checks only | `python -m pip install '.[overlap]'` |
 
-The [source corpus](https://huggingface.co/datasets/CoderBak/anagram-corpus)
-is available separately for research. Training and evaluation start from the
-prepared datasets. Neither requires generating new text.
+For tests, run `python -m pip install '.[ettin,test]'` and `python -m pytest`.
+Dataset tests use the [local downloads](docs/data.md#getting-the-data).
 
-## Try the smaller detector
+## License
 
-From this checkout, use Python 3.12 on Linux. The first run retrieves the
-pinned Ettin checkpoint and English language model. Inference runs locally.
-
-```sh
-python3.12 -m venv .venv-ettin
-. .venv-ettin/bin/activate
-python -m pip install -c constraints/ettin.txt '.[ettin]'
-anagram detect examples/input.txt --device cpu
-```
-
-## Evaluate locally
-
-[Download the benchmark](docs/data.md#getting-the-data) to `../anagram-bench`.
-To score the text included directly in the download, run
-
-```sh
-anagram evaluate --available-only --device cpu --output ../results/subset.json
-```
-
-This subset covers 51,951 of 66,614 test documents in version 1.0.0.
-For full coverage, [restore publisher material](docs/data.md#restore-publisher-material)
-and run `anagram evaluate --cache ../private/fields`. Both commands compute
-predictions locally. The [evaluation guide](docs/evaluation.md) covers
-resumable runs, threshold selection and scores from your own detector.
-
-## Train locally
-
-Place `anagram-training` beside `anagram-bench`. Check the entire training and
-export pipeline on a small CPU sample.
-
-```sh
-anagram train --mode smoke --config configs/ettin-400m.yaml --output ../runs/check
-anagram detect examples/input.txt --model ../runs/check/model
-```
-
-Use the [training guide](docs/training.md) for full training and Qwen setup.
-To run the tests, add the `test` extra when installing and run `python -m pytest`.
-Tests that use the prepared datasets run when the sibling directories exist.
-
-## Interpretation and reuse
-
-The AI share estimates the fraction of text attributed to AI. It cannot
-establish whether a person used an AI tool. Edited writing, unfamiliar
-domains and new generators can all lead to mistakes. Never rely on a
-detector alone for consequential decisions.
-
-The [MIT license](LICENSE) covers the code. See the
-[third-party notices](THIRD_PARTY_NOTICES.md). Weights and datasets carry
-their own terms. Check the credits and `LICENSE.md` in each dataset.
+The code uses the [MIT license](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md).
+Models and datasets have separate terms on Hugging Face.

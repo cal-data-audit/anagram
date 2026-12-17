@@ -28,35 +28,24 @@ def datasets(p, optional=False):
     )
 
 
-def cache(p, required=False):
-    p.add_argument(
-        "--cache", type=Path, required=required, help="Private anagram restore directory"
-    )
-
-
 def output(p):
     p.add_argument("--output", type=Path, help="Save the complete JSON result here")
 
 
-def inference(p, *, default="anagram-0.4b"):
-    p.add_argument(
-        "--model",
-        default=default,
-        help="anagram-0.4b (default), anagram-0.8b or a local model directory",
-    )
+def inference(p, *, evaluate=False):
+    models = "anagram-0.4b (default), anagram-0.8b or a local model directory"
+    if evaluate:
+        models += ". With --predictions, sets the report label (default: custom)"
+    p.add_argument("--model", default=None if evaluate else "anagram-0.4b", help=models)
     p.add_argument("--device", default="cpu", help="Torch device, CPU by default")
     p.add_argument("--graphs", action="store_true", help="Use CUDA graphs with Ettin")
 
 
-def scoring(p, *, default="anagram-0.4b"):
-    p.add_argument("--benchmark", type=Path, default=BENCHMARK)
-    inference(p, default=default)
-    cache(p)
+def scoring(p, *, evaluate=False):
     p.add_argument(
-        "--available-only",
-        action="store_true",
-        help="Evaluate only rows with included text and label the report as a subset",
+        "--benchmark", type=Path, default=BENCHMARK, help="Dataset directory (default: %(default)s)"
     )
+    inference(p, evaluate=evaluate)
 
 
 def parser():
@@ -64,60 +53,37 @@ def parser():
     root.add_argument("--version", action="version", version=f"anagram {__version__}")
     sub = root.add_subparsers(dest="command", required=True)
     p = sub.add_parser("evaluate", help="Run a checkpoint or evaluate your own predictions")
-    scoring(p, default=None)
+    scoring(p, evaluate=True)
     p.add_argument(
         "--predictions",
         type=Path,
         help="Use your own calibration.parquet and test.parquet from this directory",
     )
     p.add_argument(
-        "--budget", type=float, default=0.01, help="Calibration false positive rate as a fraction"
+        "--budget",
+        type=float,
+        default=0.01,
+        help="Maximum false positive rate on calibration originals (default: 0.01)",
     )
     p.add_argument("--tables", type=Path, help="Write detailed CSV tables to this folder")
     output(p)
 
     p = sub.add_parser("verify", help="Validate manifests, labels, membership and split separation")
     datasets(p, optional=True)
-    cache(p)
     p.add_argument(
         "--deep",
         action="store_true",
-        help="Check normalized document and passage overlap for available texts",
+        help="Check normalized document and passage overlap for all texts",
     )
-    p.add_argument("--require-complete", action="store_true", help="Require every publisher field")
     p.add_argument(
         "--near-duplicates",
         action="store_true",
-        help="Check cross-split word overlap at Jaccard >= 0.80. Requires numba and all document text.",
+        help="Check cross-split word overlap at Jaccard >= 0.80. Install the overlap extra.",
     )
     p.add_argument(
         "--workers", type=int, default=4, help="Number of preprocessing workers for --deep"
     )
     output(p)
-
-    p = sub.add_parser(
-        "restore", help="Build a local publisher field cache from one or both datasets"
-    )
-    datasets(p, optional=True)
-    p.add_argument(
-        "--review-index", type=Path, help="Optional local Parquet of publisher review lines"
-    )
-    p.add_argument(
-        "--documents-only", action="store_true", help="Skip fields needed only for generation"
-    )
-    cache(p, required=True)
-    p.add_argument("--raw", type=Path, default=Path("../raw"), help="Folder with publisher files")
-    p.add_argument(
-        "--source", action="append", help="Restrict restoration to this source ID, repeat as needed"
-    )
-    p.add_argument(
-        "--fetch", action="store_true", help="Allow HTTPS downloads of missing publisher files"
-    )
-    p.add_argument(
-        "--require-complete",
-        action="store_true",
-        help="Require every field of the selected datasets",
-    )
 
     p = sub.add_parser("detect", help="Predict the authorship of a UTF-8 file or standard input")
     p.add_argument("file", type=Path, help="Use - to read standard input")
@@ -140,9 +106,9 @@ def parser():
     p.add_argument("--output", type=Path, required=True, help="Local run directory")
     p.add_argument(
         "--mode",
-        choices=["full", "available", "smoke"],
+        choices=["full", "smoke"],
         default="full",
-        help="Full dataset (default), directly available text, or a small end-to-end run",
+        help="Full dataset (default) or a small end-to-end run",
     )
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--device", default="cpu", help="Torch device, CPU by default")
@@ -152,9 +118,8 @@ def parser():
         action="store_true",
         help="Build tokens and print counts, without training",
     )
-    cache(p)
 
-    p = sub.add_parser("generate", help="Optionally generate and label new writing for one split")
+    p = sub.add_parser("generate", help="Plan writing requests or label responses for one split")
     p.add_argument(
         "--split",
         choices=["train", "dev", "test"],
@@ -173,13 +138,12 @@ def parser():
         action="store_true",
         help="Send requests to OpenRouter using OPENROUTER_API_KEY. May incur charges.",
     )
-    cache(p)
 
     return root
 
 
 def dispatch(args):
-    if args.command in ("verify", "restore") and args.training is None and args.benchmark is None:
+    if args.command == "verify" and args.training is None and args.benchmark is None:
         args.training, args.benchmark = TRAINING, BENCHMARK
     if args.command == "evaluate":
         from .data import write_json
@@ -190,8 +154,6 @@ def dispatch(args):
             model=args.model,
             predictions=args.predictions,
             budget=args.budget,
-            cache=args.cache,
-            available_only=args.available_only,
             device=args.device,
             graphs=args.graphs,
         )
@@ -208,25 +170,9 @@ def dispatch(args):
         return verify(
             args.training,
             args.benchmark,
-            cache=args.cache,
             deep=args.deep,
             near_duplicates=args.near_duplicates,
-            require_complete=args.require_complete,
             workers=args.workers,
-        )
-    elif args.command == "restore":
-        from .sources.cache import restore
-
-        roots = [p for p in (args.training, args.benchmark) if p is not None]
-        return restore(
-            roots,
-            args.raw,
-            args.cache,
-            review_index=args.review_index,
-            documents_only=args.documents_only,
-            selected=args.source,
-            fetch=args.fetch,
-            require_complete=args.require_complete,
         )
     elif args.command == "detect":
         from .detector.checkpoints import load_model
@@ -243,13 +189,11 @@ def dispatch(args):
 
         run(
             args.benchmark,
-            args.cache,
             args.model,
             args.output,
             args.device,
             args.split,
             args.graphs,
-            available_only=args.available_only,
         )
     elif args.command == "train":
         from .training.run import run
@@ -259,8 +203,6 @@ def dispatch(args):
             args.training,
             args.benchmark,
             args.output,
-            train_cache=args.cache,
-            bench_cache=args.cache,
             mode=args.mode,
             workers=args.workers,
             device=args.device,
@@ -289,7 +231,6 @@ def dispatch(args):
             training if args.split == "train" else benchmark,
             args.output,
             split=args.split,
-            cache=args.cache,
             responses=args.responses,
             execute=args.execute,
         )
@@ -311,5 +252,5 @@ def main(argv=None):
     except (ValueError, FileNotFoundError, RuntimeError, ImportError, OSError) as error:
         msg = str(error)
         if isinstance(error, ImportError):
-            msg += ". See the installation guide for the required package extra."
+            msg += ". See the install options in README.md for this command and model."
         cli.exit(2, f"anagram: {msg}\n")

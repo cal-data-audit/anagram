@@ -1,26 +1,61 @@
-# Detect authorship in English prose
+# Score a document
 
-Activate the matching [model environment](training.md#choose-an-environment).
-You only need the package and a checkpoint for inference. Use a UTF-8 file
-or `-` for standard input.
+After the [CPU setup](../README.md#try-it-on-cpu), use `--output` to save
+the full result, including the assessed text.
 
 ```sh
-anagram detect examples/input.txt --model anagram-0.4b --device cpu \
-  --output ../results/example-detection.json
-anagram detect - --device cpu < examples/input.txt
+anagram detect examples/input.txt --output ../results/example.json
 ```
 
-For Qwen, activate the Qwen environment and pass `--model anagram-0.8b`.
-A local training export, for example `--model ../runs/qwen/model`, works
-in the same way. The short model names retrieve pinned weights from
-[CoderBak/anagram-detectors](https://huggingface.co/CoderBak/anagram-detectors).
-After caching the snapshot you can set `HF_HUB_OFFLINE=1`. Inference runs
-locally. The output JSON includes the assessed text, so handle it accordingly.
+To read from standard input, use `anagram detect - < examples/input.txt`.
 
-## Python and original offsets
+| Detector | What to pass to `anagram detect` |
+| --- | --- |
+| Ettin 0.4B | The default, so you can omit `--model` |
+| Qwen 0.8B | `--model anagram-0.8b` in the [Qwen environment](../README.md#install-options) |
+| [Your trained model](training.md) | The exported directory, such as `--model ../runs/ettin/model` |
 
-Reuse the model for a collection of documents. Read the original bytes to
-keep line endings intact when slicing source ranges.
+## Which text was assessed?
+
+If `verdict` is `null`, check `status` to see why the detector skipped the text.
+
+| Status | Meaning |
+| --- | --- |
+| `ready` | The detector assessed the normalized prose. |
+| `adjusted` | Some text was excluded. Inspect `coverage`, `findings` and `passages`. |
+| `not_applicable` | Try a continuous passage of at least 50 words of English prose. |
+| `unsupported_language` | The language check found mixed, uncertain or non-English text. |
+
+Anagram accepts plain text or Markdown up to one million Unicode characters.
+It normalizes spaces and removes unsupported or repeated blocks. Each
+remaining passage needs at least 50 words. To see how much of your input
+was assessed, check `coverage.retained_fraction`. This excludes whitespace.
+
+## Document decisions
+
+| Segment | Meaning | Weight |
+| --- | --- | ---: |
+| H | Human | 0 |
+| AA | AI-assisted | 0.5 |
+| AG | AI-generated | 1 |
+
+Anagram calculates the AI share from `character_counts`, including spaces.
+
+```text
+ai_share = (AG + 0.5 × AA) / (H + AA + AG)
+```
+
+A share of 10% or less gives **Human**, 80% or more gives **AI**, and
+anything between gives **Mixed**. For example, if 82 of 100 characters
+are H and 18 are AA, the AI share is 9% and the verdict is Human.
+The share measures the text the model labeled. It cannot establish authorship.
+
+See [how thresholds affect false positives and recall](evaluation.md#interpret-the-metrics).
+
+## Highlight the original text
+
+Use `source_ranges` to highlight the words in your input file. Read it as
+bytes first to preserve line endings. You can reuse `model` for more files.
 
 ```python
 from pathlib import Path
@@ -33,83 +68,24 @@ result = detect(model, text)
 print(result["status"], result["verdict"], result["ai_share"])
 for passage in result["passages"]:
     for segment in passage["segments"]:
-        a, b = segment["start"], segment["end"]
-        print(segment["label"], passage["text"][a:b])
-        for lo, hi in segment["source_ranges"]:
-            print(lo, hi, text[lo:hi])
+        for start, end in segment["source_ranges"]:
+            print(segment["label"], start, end, text[start:end])
 ```
 
-All offsets count Unicode code points and use half-open ranges.
-`start` and `end` refer to the **prepared passage**. `source_ranges` are
-positions in the **original input**. One prediction can refer to several
-original ranges after removing Markdown or normalizing whitespace. Highlight
-each range separately. A character inserted during normalization may have no
-source range. Convert offsets when a display layer counts UTF-16 code units.
+Offsets count Unicode code points and exclude the end. A segment's
+`start` and `end` index `passage["text"]`. Its `source_ranges` index
+the original input. Highlight each range separately, since Markdown
+removal may leave gaps. Inserted characters can have no source range.
+Convert offsets for displays that use UTF-16 code units.
 
-## Language check
+## Run offline
 
-For new input, `detect` checks the retained prose with fastText before
-running the detector. It samples up to five windows. English must receive
-at least half the votes with no conflicting non-English vote. If there
-is no clear English decision, the result has a null verdict.
+The first run downloads the [checkpoint](https://huggingface.co/cal-data-audit/anagram-detector)
+and [fastText language model](https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin).
+Anagram stores the language model at `~/.cache/anagram/lid.176.bin`. Set
+`ANAGRAM_LID_MODEL` to reuse an existing file. Once both models are cached, set `HF_HUB_OFFLINE=1`
+to disable downloads.
 
-The first eligible input downloads
-[fastText lid.176.bin](https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin)
-to `~/.cache/anagram/lid.176.bin`. To use an existing file set
-`ANAGRAM_LID_MODEL` to its path. The loader verifies the
-[expected SHA-256](../src/anagram/detector/language.py). `HF_HUB_OFFLINE=1`
-disables automatic retrieval of both language and detector files.
-For previously screened English material only, use `--assume-english`
-or `detect(model, text, assume_english=True)` to skip the check. The
-benchmark scorer uses its frozen eligibility list directly.
-
-## Which text was assessed?
-
-Preprocessor 0.4.0 accepts plain text or Markdown up to one million code
-points. It normalizes whitespace, removes unsupported material and duplicate
-blocks, and treats passages separated by exclusions independently. Each
-retained passage needs at least 50 words. The preprocessor can decline
-mostly unsupported content or excessively repetitive documents.
-
-| `status` | How to read the result |
-| --- | --- |
-| `ready` | The normalized prose was assessed. |
-| `adjusted` | Some material was excluded. Inspect the retained passages and coverage. |
-| `not_applicable` | No suitable passage was assessed. Verdict and AI share are null. |
-| `unsupported_language` | The language check returned mixed, uncertain or non-English. Verdict and AI share are null. |
-
-`coverage` counts represented non-whitespace code points in the original
-text. Inspect the preprocessor directly for reasons and source mappings.
-This step works in the base environment.
-
-```python
-from pathlib import Path
-from anagram.preprocessing import Preprocessor
-
-text = Path("examples/input.txt").read_bytes().decode("utf-8")
-prepared = Preprocessor()(text)
-print(prepared["coverage"], prepared["findings"])
-```
-
-## Document decisions
-
-The detector averages predictions over overlapping windows, decodes
-a three-state sequence, votes by token within sentences and merges short
-runs. A token’s label extends to the next token start, including intervening
-whitespace. `character_counts` uses the prepared passages, including spaces.
-
-| Label | Interpretation | AI weight |
-| --- | --- | ---: |
-| H | Human wording | 0 |
-| AA | AI-assisted wording | 0.5 |
-| AG | AI-generated wording | 1 |
-
-Compute `ai_share = (AG + 0.5 * AA) / (H + AA + AG)` from these counts.
-A share at or below 0.10 gives **Human**. A share at or above 0.80 gives
-**AI**. The interval between them gives **Mixed**. For example, 82% H and
-18% AA gives 9% weighted AI share and a Human verdict. The share describes
-the text attributed to each class. It cannot establish who wrote a passage,
-how they composed it or whether they used a particular tool.
-
-The [benchmark](evaluation.md) also reports binary flags at development-fitted
-cutoffs. Those cutoffs leave the native three-way verdict unchanged.
+The language check samples up to five windows. English needs at least half
+the votes with no conflicting non-English vote. For previously screened
+English text, use `--assume-english` or `detect(model, text, assume_english=True)`.

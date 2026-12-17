@@ -11,10 +11,10 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..data import examples, records, require_fields, write_parquet
+from ..data import examples, shards, write_parquet
+from ..detector.checkpoints import config_path
 from ..manifest import load_manifest, manifest_hash, role_counts
 from ..preprocessing import Preprocessor
-from ..sources.restore import read_cache
 
 PREDICTIONS = pa.schema(
     [
@@ -32,10 +32,8 @@ def source_split(role):
     return "dev" if role == "calibration" else "test"
 
 
-def batches(benchmark, cache, role, available_only=False):
-    rows = examples(
-        benchmark, source_split(role), cache=cache, roles={role}, public_only=available_only
-    )
+def batches(benchmark, role):
+    rows = examples(benchmark, source_split(role), roles={role})
     yield from batched(rows, 160)
 
 
@@ -48,7 +46,7 @@ def run_key(path, device, graphs):
 
     identity = hashlib.sha256()
     for piece in [
-        path / "model.json",
+        config_path(path),
         path / "head.safetensors",
         path / "crf.json",
         *sorted((path / "tokenizer").glob("*")),
@@ -73,17 +71,15 @@ def run_key(path, device, graphs):
     return identity.hexdigest()
 
 
-def score_split(model, benchmark, cache, split, work=None, *, available_only=False):
+def score_split(model, benchmark, split, work=None):
     from ..detector.inference import score_batch
 
     if split not in ("calibration", "test"):
         raise ValueError(f"Unknown split {split}")
-    expected = role_counts(
-        load_manifest(benchmark, "anagram-bench"), split, available_only=available_only
-    )
+    expected = role_counts(load_manifest(benchmark, "anagram-bench"), split)
     processor = Preprocessor()
     count = originals = 0
-    for i, group in enumerate(batches(benchmark, cache, split, available_only)):
+    for i, group in enumerate(batches(benchmark, split)):
         target = None
         if work is not None:
             identity = [
@@ -114,44 +110,21 @@ def score_split(model, benchmark, cache, split, work=None, *, available_only=Fal
 
 def run(
     benchmark: Path,
-    cache: Path | None,
     model: str,
     output: Path | None = None,
     device="cpu",
     split=None,
     graphs=False,
-    *,
-    available_only=False,
 ):
     """Score in memory, or save resumable predictions to a separate local directory."""
     from ..detector.checkpoints import checkpoint_path, load_model
 
     if output is not None and output.resolve().is_relative_to(benchmark.resolve()):
         raise ValueError("Choose a prediction directory outside the benchmark")
-    if cache is not None and available_only:
-        raise ValueError("Choose --cache for restored text or --available-only for included text")
     names = [split] if split else ["calibration", "test"]
     load_manifest(benchmark, "anagram-bench")
-    if not available_only:
-        # Check both populations before downloading or loading a model.
-        values = read_cache(benchmark, cache)
-        try:
-            require_fields(
-                (
-                    row
-                    for name in names
-                    for row in records(
-                        benchmark, "data", source_split(name), columns=["role", "references"]
-                    )
-                    if row["role"] == name
-                ),
-                values,
-            )
-        except ValueError as error:
-            raise ValueError(
-                f"{error} Use --available-only for the included-text subset."
-            ) from error
-        del values
+    for name in names:
+        shards(benchmark, "data", source_split(name))
     checkpoint = checkpoint_path(model)
     detector = load_model(checkpoint, device, graphs=graphs)
     work = None
@@ -159,7 +132,7 @@ def run(
     if output is not None:
         snapshot = manifest_hash(benchmark)
         key = run_key(checkpoint, detector.device, graphs)
-        scope = "available" if available_only else "full"
+        scope = "full"
         metadata = {
             b"run_key": key.encode(),
             b"benchmark_manifest": snapshot.encode(),
@@ -174,9 +147,7 @@ def run(
                     raise ValueError("Choose a fresh output directory for this run and snapshot")
     results = {}
     for name in names:
-        rows = list(
-            score_split(detector, benchmark, cache, name, work, available_only=available_only)
-        )
+        rows = list(score_split(detector, benchmark, name, work))
         table = pa.Table.from_pylist(rows, schema=schema)
         if output is not None:
             path = output / f"{name}.parquet"

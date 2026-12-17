@@ -1,8 +1,7 @@
 """Build fresh writing requests from human originals in one benchmark split."""
 
 from ..data import records
-from ..sources.readers import digest
-from ..sources.restore import document_body, read_cache, request_digest
+from ..validation import digest, document_body, request_digest
 
 TOPIC = "derived_topic_mirror"
 TASKS = {
@@ -51,21 +50,19 @@ def request_for(row, task, text):
     return request
 
 
-def benchmark_requests(dataset, split, cfg, cache):
+def benchmark_requests(dataset, split, cfg):
     """Sample held-out originals without touching selection or calibration examples."""
     ids = cfg["request_ids"]
     tasks = {key.partition("/")[0] for key in ids} if ids else set(cfg["tasks"] or [TOPIC])
     if tasks - TASKS.keys():
         raise ValueError(f"Choose benchmark tasks from {sorted(TASKS)}")
     roles = {"test"} if split == "test" else {"reporting", "development"}
-    cols = ["split", "role", "origin", "document_id", "references"]
+    cols = ["split", "role", "origin", "document_id"]
     candidates = set()
     for row in records(dataset, "data", split, columns=cols):
         if row["split"] != split:
             raise ValueError(f"Document outside the {split} split")
         if row["origin"] == "original" and row["role"] in roles:
-            if cfg["public_only"] and row["references"]:
-                continue
             candidates.update(f"{task}/{row['document_id']}" for task in tasks)
     if ids:
         if not set(ids) <= candidates:
@@ -75,13 +72,10 @@ def benchmark_requests(dataset, split, cfg, cache):
             raise ValueError(f"Only {len(candidates)} requests match the selection")
         ids = sorted(candidates, key=lambda key: digest(f"{cfg['seed']}/{key}"))[: cfg["limit"]]
     selected = {key.partition("/")[2] for key in ids}
-    values = {} if cfg["public_only"] else read_cache(dataset, cache)
     docs = {}
     for row in records(dataset, "data", split):
         if row["document_id"] in selected:
-            if set(row["references"]) - values.keys():
-                raise ValueError("Restore selected originals and pass --cache")
-            docs[row["document_id"]] = row, document_body(row, values)
+            docs[row["document_id"]] = row, document_body(row)
             if len(docs) == len(selected):
                 break
     requests = []

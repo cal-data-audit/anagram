@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from ..data import atomic_file, examples
 from ..detector.decode import _windows
 from ..fingerprints import comparison
-from ..manifest import load_manifest, role_counts
+from ..manifest import role_counts, training_manifests
 from ..preprocessing import Preprocessor
 from .crops import candidates, unique_crops
 from .targets import Passage, prepare_document
@@ -138,13 +138,11 @@ def small_sample(rows, per_class):
     return chosen
 
 
-def inputs(training, benchmark, train_cache, bench_cache, mode, extra=None, *, workers=1):
-    subset = mode in ("smoke", "available")
+def inputs(training, benchmark, mode, extra=None, *, workers=1):
+    train_info, bench_info = training_manifests(training, benchmark)
     reserved = set()
-    train = examples(training, "train", cache=train_cache, public_only=subset)
-    dev = examples(
-        benchmark, "dev", cache=bench_cache, roles={"selection", "calibration"}, public_only=subset
-    )
+    train = examples(training, "train")
+    dev = examples(benchmark, "dev", roles={"selection", "calibration"})
     train = small_sample(train, 8) if mode == "smoke" else list(train)
     dev = list(dev)
     result = {"train": train}
@@ -154,16 +152,11 @@ def inputs(training, benchmark, train_cache, bench_cache, mode, extra=None, *, w
             small_sample(group, 4 if role == "selection" else 8) if mode == "smoke" else group
         )
     if mode != "smoke":
-        train_info = load_manifest(training, "anagram-training")
-        bench_info = load_manifest(benchmark, "anagram-bench")
         for role, group in result.items():
             info = train_info if role == "train" else bench_info
             counts = len(group), sum(r["origin"] == "original" for r in group)
-            if counts != role_counts(info, role, available_only=subset):
+            if counts != role_counts(info, role):
                 raise ValueError(f"Unexpected {role} population. Run anagram verify.")
-    if mode == "available":
-        for index, row in enumerate(train):
-            row["position"] = index
     if extra is not None:
         from .extend import add_generated
 
@@ -172,9 +165,6 @@ def inputs(training, benchmark, train_cache, bench_cache, mode, extra=None, *, w
             training,
             benchmark,
             train,
-            train_cache=train_cache,
-            bench_cache=bench_cache,
-            require_complete=not subset,
             workers=workers,
         )
     groups = set()
@@ -192,8 +182,6 @@ def prepare(
     training,
     benchmark,
     *,
-    train_cache=None,
-    bench_cache=None,
     workers=4,
     mode="full",
     epochs=2,
@@ -203,9 +191,7 @@ def prepare(
     out.mkdir(exist_ok=True, parents=True)
     if all((out / f"{role}.parquet").is_file() for role in ("train", "selection", "calibration")):
         return
-    data, reserved = inputs(
-        training, benchmark, train_cache, bench_cache, mode, extra, workers=workers
-    )
+    data, reserved = inputs(training, benchmark, mode, extra, workers=workers)
     pool = None
     if workers > 1:
         pool = ProcessPoolExecutor(

@@ -6,7 +6,7 @@ import numpy as np
 
 from ..detector.decode import _windows
 from ..preprocessing.integration import original_coordinates, prepare_record
-from ..sources.readers import digest
+from ..validation import digest
 
 LABELS = ("H", "AA", "AG")
 IGNORE = -100

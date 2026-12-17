@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "anagram-detector"
-version = "1.0.0"
+version = "2.0.0"
 description = "Train and evaluate Anagram text authorship detectors"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,7 +14,6 @@ dependencies = [
     "numpy==2.3.5",
     "pyarrow==26.0.1",
     "markdown-it-py==4.2.0",
-    "mwparserfromhell==0.7.2",
     "regex==2026.11.7",
     "PyYAML==6.0.3",
     "requests==2.34.2",
@@ -22,10 +21,10 @@ dependencies = [
 
 [project.urls]
 "Research report" = "https://anagram.cal-data-audit.org/"
-Checkpoints = "https://huggingface.co/CoderBak/anagram-detectors"
+Checkpoints = "https://huggingface.co/cal-data-audit/anagram-detector"
 
 [project.optional-dependencies]
-overlap = ["numba==0.65.0", "llvmlite==0.47.0"]
+overlap = ["numba==0.65.0"]
 ettin = [
     "torch==2.14.0",
     "numba==0.65.0",
@@ -89,7 +88,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B"]
-
 
 [tool.ruff.lint.per-file-ignores]
 # Model tests skip before importing optional dependencies.

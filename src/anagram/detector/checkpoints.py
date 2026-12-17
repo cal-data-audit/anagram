@@ -3,11 +3,20 @@
 import json
 from pathlib import Path
 
-REPOSITORY = "CoderBak/anagram-detectors"
+REPOSITORY = "cal-data-audit/anagram-detector"
 REVISIONS = {
-    "anagram-0.4b": "cb4029e8152413833be102696b84b33e93f674e5",
-    "anagram-0.8b": "6c747abdd17b4c8f227405fa1674f9dc374ef79b",
+    "anagram-0.4b": "68493e3c88e4ff439c3d73a3d28a55f0ba00657c",
+    "anagram-0.8b": "6d06a7d82b291b8aea67d1bafd844981b0945857",
 }
+
+
+def config_path(folder: Path) -> Path:
+    """Find the detector configuration, including older local exports."""
+    for filename in ("config.json", "model.json"):
+        path = folder / filename
+        if path.is_file():
+            return path
+    raise ValueError(f"Expected a detector directory or one of {', '.join(REVISIONS)}")
 
 
 def checkpoint_path(model: str | Path) -> Path:
@@ -20,7 +29,7 @@ def checkpoint_path(model: str | Path) -> Path:
                 revision=REVISIONS[str(model)],
                 local_files_only=constants.HF_HUB_OFFLINE,
                 allow_patterns=[
-                    "model.json",
+                    "config.json",
                     "crf.json",
                     "head.safetensors",
                     "tokenizer/*",
@@ -29,8 +38,7 @@ def checkpoint_path(model: str | Path) -> Path:
             )
         )
     path = Path(model).expanduser()
-    if not (path / "model.json").is_file():
-        raise ValueError(f"Expected a detector directory or one of {', '.join(REVISIONS)}")
+    config_path(path)
     return path
 
 
@@ -44,7 +52,7 @@ def load_model(model="anagram-0.4b", device=None, *, graphs=False):
         raise ValueError(
             "CUDA inference requires bfloat16 support. Use --device cpu on this machine."
         )
-    meta = json.loads((path / "model.json").read_text())
+    meta = json.loads(config_path(path).read_text(encoding="utf-8"))
     if (meta["window"], meta["stride"], meta["document_fraction_basis"]) != (
         512,
         256,

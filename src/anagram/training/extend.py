@@ -3,50 +3,25 @@
 from __future__ import annotations
 
 import hashlib
-import sys
 
 import pyarrow.parquet as pq
 
 from ..data import records
 from ..fingerprints import identities, identity_keys, workers_for_checks
 from ..generation.run import SCHEMA, labeled_document
-from ..sources.restore import document_body, read_cache
-from ..validation import check, validate_spans
+from ..validation import check, document_body, validate_spans
 
 
-def _existing_texts(root, split, cache, documents, groups, require_complete):
-    """Check source groups and exact hashes even for text that cannot be restored."""
-    values = read_cache(root, cache)
-    cols = ["document_id", "group_id", "sha256", "text", "template", "references", "characters"]
-    missing = 0
+def _existing_texts(root, split, documents, groups):
+    cols = ["document_id", "group_id", "sha256", "text", "characters"]
     for row in records(root, "data", split, columns=cols):
         if split != "train":
             check(row["group_id"] not in groups, "Extension contains a held-out group")
         check(row["sha256"] not in documents, "Duplicate text in training extension")
-        if not set(row["references"]) <= values.keys():
-            if require_complete:
-                raise ValueError("Restore all document text for full extension duplicate checks")
-            missing += 1
-            continue
-        yield document_body(row, values)
-    if missing:
-        print(
-            f"{split}  checked only groups and exact hashes for {missing:,} unavailable texts",
-            file=sys.stderr,
-        )
+        yield document_body(row)
 
 
-def add_generated(
-    extra,
-    training,
-    benchmark,
-    train,
-    *,
-    train_cache=None,
-    bench_cache=None,
-    require_complete=False,
-    workers=1,
-):
+def add_generated(extra, training, benchmark, train, *, workers=1):
     """Reject held-out groups and duplicate passages without consulting test labels."""
     table = pq.read_table(extra)
     check(table.schema.equals(SCHEMA), "Pass generated.parquet from anagram generate")
@@ -68,7 +43,7 @@ def add_generated(
     for row in rows:
         req = requests[row["request_id"]]
         validate_spans(row)
-        text = document_body(row, {})
+        text = document_body(row)
         model = {"id": row["generator"], "effort": row["effort"]}
         check(
             row == labeled_document(req, model, text, row["spans"]),
@@ -82,12 +57,8 @@ def add_generated(
 
     reserved = set()
     with workers_for_checks(workers) as pool:
-        for root, split, cache in (
-            (benchmark, "test", bench_cache),
-            (benchmark, "dev", bench_cache),
-            (training, "train", train_cache),
-        ):
-            texts = _existing_texts(root, split, cache, documents, groups, require_complete)
+        for root, split in ((benchmark, "test"), (benchmark, "dev"), (training, "train")):
+            texts = _existing_texts(root, split, documents, groups)
             for key in identities(texts, pool):
                 check(key not in new_keys, f"Duplicate text or passage from {split}")
                 if key[0] == "comparison":

@@ -107,14 +107,14 @@ def compare(documents):
     return len(ids), pairs
 
 
-def check_near_duplicates(training, benchmark, cache):
+def check_near_duplicates(training, benchmark):
     rows = (
         (role, row["document_id"], row["text"])
         for role, (root, split) in enumerate(
             [(training, "train"), (benchmark, "dev"), (benchmark, "test")]
         )
         if root is not None
-        for row in examples(root, split, cache=cache)
+        for row in examples(root, split)
     )
     count, pairs = compare(rows)
     if pairs:

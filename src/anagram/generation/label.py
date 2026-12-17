@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..sources.render import document_text
 from .boundaries import split_text
+from .render import document_text
 
 POLICY = json.loads(Path(__file__).with_name("policy.json").read_text())
 
@@ -24,7 +24,7 @@ def intervals(ends, size):
 
 
 def evidence_parts(request):
-    return [document_text("rendered_prose", piece) for piece in request["evidence"]]
+    return [document_text(piece) for piece in request["evidence"]]
 
 
 def human_sources(request, router=None, reviewers=None):

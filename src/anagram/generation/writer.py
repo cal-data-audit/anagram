@@ -6,9 +6,10 @@ import json
 import re
 from pathlib import Path
 
-from ..sources.render import document_text, word_count
+from ..preprocessing.repetition import word_count
 from .editor import decision, lines
 from .mirror import substantial_copy, word_ngrams
+from .render import document_text
 from .settings import (
     EDITOR_EFFORT,
     EDITOR_TOKEN_LIMITS,
@@ -113,9 +114,7 @@ def generate_one(router, row, model, reviewers=REVIEW_MODELS):
                 if (
                     current
                     and final
-                    and word_count(
-                        document_text("rendered_prose", row["prefix"] + current + row["suffix"])
-                    )
+                    and word_count(document_text(row["prefix"] + current + row["suffix"]))
                     < MIN_DOCUMENT_WORDS
                 ):
                     current, status = None, f"under_{MIN_DOCUMENT_WORDS}_words"
@@ -131,12 +130,10 @@ def generate_one(router, row, model, reviewers=REVIEW_MODELS):
             and row["task"] in ("ai_draft_revision", "ai_humanization")
         ):
             mirror_flag = substantial_copy(
-                word_ngrams(document_text("rendered_prose", row["mirror"])),
-                document_text("rendered_prose", parent),
+                word_ngrams(document_text(row["mirror"])),
+                document_text(parent),
             )
-    text = document_text("rendered_prose", row["prefix"] + parent + row["suffix"])
+    text = document_text(row["prefix"] + parent + row["suffix"])
     if row["mirror"]:
-        mirror_flag |= substantial_copy(
-            word_ngrams(document_text("rendered_prose", row["mirror"])), text
-        )
+        mirror_flag |= substantial_copy(word_ngrams(document_text(row["mirror"])), text)
     return text, steps, mirror_flag

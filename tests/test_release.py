@@ -26,13 +26,15 @@ def test_public_files_and_disjoint_partitions():
     assert len(report["disjoint_pairs"]) == 3
     for split in ("train", "dev", "test"):
         counts = report["splits"][split]
-        assert 0 < counts["verified_texts"] <= counts["documents"]
+        assert 0 < counts["verified_texts"] == counts["documents"]
+    train = report["splits"]["train"]
+    assert 0 < train["verified_requests"] == train["requests"]
 
 
 @benchmark
 def test_offline_benchmark_generation(tmp_path):
     result = run(
-        ROOT / "configs/benchmark-writer.yaml",
+        ROOT / "examples/benchmark.yaml",
         A,
         tmp_path,
         split="dev",
@@ -48,7 +50,7 @@ def test_offline_benchmark_generation(tmp_path):
 @training
 def test_offline_training_generation(tmp_path):
     result = run(
-        ROOT / "configs/generator.yaml", T, tmp_path, responses=ROOT / "examples/responses.jsonl"
+        ROOT / "examples/training.yaml", T, tmp_path, responses=ROOT / "examples/training.jsonl"
     )
     assert result["calls"] == 0 and result["retained"] == 1
     (row,) = pq.read_table(tmp_path / "generated.parquet").to_pylist()
@@ -59,7 +61,7 @@ def test_offline_training_generation(tmp_path):
 @benchmark
 def test_extension_rejects_test_content(tmp_path):
     request = next(records(T, "requests", "train"))
-    text = next(r["text"] for r in records(A, "data", "test", columns=["text"]) if r["text"])
+    text = next(records(A, "data", "test", columns=["text"]))["text"]
     doc = labeled_document(
         request,
         dict(id="local", effort="standard"),

@@ -1,6 +1,5 @@
 """Find clause offsets using exact quotations, with numeric anchors as a fallback."""
 
-import hashlib
 import json
 import re
 
@@ -26,7 +25,6 @@ def windows(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Clause attribution requires nonempty text")
     tokens = list(ANCHOR.finditer(text))
-    digest = hashlib.sha256(text.encode()).hexdigest()
     for start in range(0, len(tokens), WINDOW_ANCHORS):
         stop = min(len(tokens), start + WINDOW_ANCHORS)
         left = max(0, start - CONTEXT_ANCHORS)
@@ -37,7 +35,6 @@ def windows(text):
             start,
             stop,
             {
-                "text_sha256": digest,
                 "window_start": left,
                 "window_stop": right,
                 "window_text": text[first:last],
@@ -63,7 +60,7 @@ def request(payload, quotes, token_limit, model=REVIEW_MODEL):
         if quotes
         else json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     )
-    body = {
+    return {
         "model": model,
         "messages": [
             {"role": "system", "content": QUOTE_PROMPT if quotes else CLAUSE_PROMPT},
@@ -81,9 +78,6 @@ def request(payload, quotes, token_limit, model=REVIEW_MODEL):
             },
         },
     }
-    if quotes:
-        body["usage"] = {"include": True}
-    return body
 
 
 def parse_starts(reply, payload, quotes, model=REVIEW_MODEL):

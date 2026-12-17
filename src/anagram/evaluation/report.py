@@ -36,26 +36,23 @@ class Panel:
     generator: np.ndarray
 
     @classmethod
-    def load(cls, benchmark, split, manifest=None, *, available_only=False):
+    def load(cls, benchmark, split, manifest=None):
         if manifest is None:
             manifest = load_manifest(benchmark, "anagram-bench")
         cols = ["document_id", "verdict", "role", "origin", "seen_task", "task", "generator"]
-        if available_only:
-            cols.append("references")
         data = [
             r
             for r in records(
                 benchmark, "data", "dev" if split == "calibration" else split, columns=cols
             )
-            if r["role"] == split and (not available_only or not r["references"])
+            if r["role"] == split
         ]
         ids = [r["document_id"] for r in data]
         gold = labels(r["verdict"] for r in data)
         original = np.array([r["origin"] == "original" for r in data], dtype=bool)
         if (
             len(set(ids)) != len(ids)
-            or (len(ids), int(original.sum()))
-            != role_counts(manifest, split, available_only=available_only)
+            or (len(ids), int(original.sum())) != role_counts(manifest, split)
             or any(r["origin"] not in ("original", "output") for r in data)
             or gold[original].any()
         ):
@@ -148,14 +145,12 @@ def performance(panel, mask, flags, called, calibrated, sentence):
     return info
 
 
-def sentence_support(benchmark, panel, cache, available_only):
+def sentence_support(benchmark, panel):
     """Derive strict gold majorities directly from the prepared passages and spans."""
     processor = Preprocessor()
     support = np.zeros((len(panel.ids), 3), dtype=np.int64)
     index = {key: i for i, key in enumerate(panel.ids)}
-    for row in examples(
-        benchmark, "test", cache=cache, public_only=available_only, origins={"output"}
-    ):
+    for row in examples(benchmark, "test", origins={"output"}):
         i = index[row["document_id"]]
         for part in processor(row["text"])["model_inputs"]:
             text = part["text"]
@@ -235,24 +230,17 @@ def evaluate(
     model=None,
     predictions=None,
     budget=0.01,
-    cache=None,
-    available_only=False,
     device="cpu",
     graphs=False,
 ):
     """Run one local checkpoint or evaluate user-supplied predictions."""
     if not 0 <= budget < 1:
         raise ValueError("Expected a calibration budget in [0, 1)")
-    if cache is not None and available_only:
-        raise ValueError("Choose --cache for restored text or --available-only for included text")
     benchmark = Path(benchmark)
     manifest = load_manifest(benchmark, "anagram-bench")
     snapshot = manifest_hash(benchmark)
-    scope = "available" if available_only else "full"
-    dev, test = (
-        Panel.load(benchmark, s, manifest, available_only=available_only)
-        for s in ("calibration", "test")
-    )
+    scope = "full"
+    dev, test = (Panel.load(benchmark, s, manifest) for s in ("calibration", "test"))
     if set(dev.ids) & set(test.ids):
         raise ValueError("Calibration and test IDs overlap")
     if not dev.original.any() or not test.original.any() or test.original.all():
@@ -261,9 +249,7 @@ def evaluate(
         from .score import run
 
         name = str(model or "anagram-0.4b")
-        sources = run(
-            benchmark, cache, name, device=device, graphs=graphs, available_only=available_only
-        )
+        sources = run(benchmark, name, device=device, graphs=graphs)
     else:
         name = str(model or "custom")
         sources = {}
@@ -274,9 +260,7 @@ def evaluate(
             if metadata.get(b"benchmark_manifest", snapshot.encode()) != snapshot.encode():
                 raise ValueError(f"{path} was scored on a different benchmark snapshot")
             if metadata.get(b"scope", scope.encode()) != scope.encode():
-                raise ValueError(
-                    f"{path} has a different evaluation scope. Check --available-only."
-                )
+                raise ValueError(f"{path} has a different evaluation scope.")
             keys.add(metadata.get(b"run_key"))
             sources[split] = path
         if len(keys) != 1:
@@ -284,7 +268,7 @@ def evaluate(
     calibration = read_predictions(sources["calibration"], dev, calibration=True)
     results = read_predictions(sources["test"], test)
     if predictions is not None and results[2] is not None:
-        support = sentence_support(benchmark, test, cache, available_only)
+        support = sentence_support(benchmark, test)
         check_sentence_support(test, results[2], support)
     return {
         "benchmark_version": manifest["version"],
@@ -303,9 +287,8 @@ def render(report):
     def fmt(x):
         return f"{100 * x:.2f}%" if x is not None else "—"
 
-    scope = "included text subset" if report["scope"] == "available" else "full benchmark"
     lines = [
-        f"AnagramBench {report['benchmark_version']} ({scope})   "
+        f"AnagramBench {report['benchmark_version']}   "
         f"{report['calibration_documents']:,} calibration / {report['test_documents']:,} test documents",
         f"Calibration budget {report['budget']:.3%} on human originals",
     ]

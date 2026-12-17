@@ -6,7 +6,7 @@ from bisect import bisect_left
 from ..attribution import _SENTENCE_END
 from ..fingerprints import comparison
 from ..preprocessing.integration import original_coordinates, prepare_record
-from ..sources.readers import digest
+from ..validation import digest
 from .targets import clip_spans
 
 # Use the deployment cleaner's word convention for position and context length.
