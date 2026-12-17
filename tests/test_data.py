@@ -3,11 +3,21 @@ import hashlib
 import pyarrow.parquet as pq
 import pytest
 
-from anagram.data import atomic_file, examples, records, shards, write_json, write_parquet
+from anagram.data import atomic_file, batched, examples, records, shards, write_json, write_parquet
 from anagram.evaluation.report import Panel
 from anagram.manifest import ROLES, load_manifest, role_counts, training_manifests
 from anagram.validation import digest, validate_spans, validate_witnesses
 from anagram.verify import Partition, verify_manifest
+
+
+def test_batched_preserves_order_and_partial_batches():
+    rows = iter(range(5))
+    batches = batched(rows, 2)
+    assert next(batches) == (0, 1)
+    assert list(batches) == [(2, 3), (4,)]
+    assert list(batched([], 2)) == []
+    with pytest.raises(ValueError):
+        list(batched(rows, 0))
 
 
 def document(key, text, month="2026-11"):

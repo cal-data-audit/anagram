@@ -5,8 +5,8 @@ from __future__ import annotations
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
-from itertools import batched
 
+from .data import batched
 from .preprocessing import Preprocessor
 from .preprocessing.trace import PROSE_TYPOGRAPHY
 from .validation import digest

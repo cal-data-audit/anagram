@@ -6,14 +6,13 @@ import multiprocessing
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from itertools import islice
 from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..data import atomic_file, examples
+from ..data import atomic_file, batched, examples
 from ..detector.decode import _windows
 from ..fingerprints import comparison
 from ..manifest import role_counts, training_manifests
@@ -93,8 +92,7 @@ def jobs(rows, role, epochs, pool, reserved):
         return
     seen = {comparison(r["text"]) for r in rows}
     seen.update(reserved)
-    for start in range(0, len(rows), 2048):
-        chunk = rows[start : start + 2048]
+    for chunk in batched(rows, 2048):
         options = pool.map(_candidates, chunk, chunksize=16) if pool else map(_candidates, chunk)
         for row, choices in zip(chunk, options, strict=True):
             yield row, {"seed": row["crop_seed"], "crops": unique_crops(choices, seen)}, epochs
@@ -212,9 +210,9 @@ def prepare(
                 atomic_file(file) as tmp,
                 pq.ParquetWriter(tmp, SCHEMA, compression="zstd") as writer,
             ):
-                inputs_iter = jobs(rows, role, epochs, pool, reserved)
+                pending = jobs(rows, role, epochs, pool, reserved)
                 written = 0
-                while chunk := list(islice(inputs_iter, 2048)):
+                for chunk in batched(pending, 2048):
                     result = pool.map(_encode, chunk, chunksize=16) if pool else map(_encode, chunk)
                     writer.write_table(
                         pa.Table.from_pylist(list(result), schema=SCHEMA), row_group_size=256

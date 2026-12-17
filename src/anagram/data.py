@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 
 import pyarrow as pa
@@ -13,6 +14,15 @@ import pyarrow.parquet as pq
 
 from .manifest import MONTH, load_manifest
 from .validation import document_body, validate_request
+
+
+def batched(items, size):
+    """Yield ordered batches, including a shorter final batch."""
+    if size < 1:
+        raise ValueError("Batch size must be positive")
+    items = iter(items)
+    while batch := tuple(islice(items, size)):
+        yield batch
 
 
 def shards(root: Path, table: str, split: str) -> list[Path]:

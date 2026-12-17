@@ -7,7 +7,7 @@ You can [score your own files](inference.md) without either dataset.
 ## Getting the data
 
 Run these commands from `anagram/`. The [model installs](../README.md#install-options)
-include `hf`. For the base package, add it with `python -m pip install huggingface-hub`.
+include `hf`. For the base package, add it with `uv pip install huggingface-hub`.
 
 **[AnagramBench](https://huggingface.co/datasets/cal-data-audit/anagram-bench)** includes the development and test splits.
 

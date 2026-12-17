@@ -11,14 +11,15 @@ It gives each document a **Human**, **Mixed** or **AI** verdict.
 
 ## Try it on CPU
 
-You’ll need Linux, Git and Python 3.12.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+the commands below. uv downloads Python if needed.
 
 ```sh
 git clone https://github.com/cal-data-audit/anagram.git
 cd anagram
-python3.12 -m venv .venv
+uv venv --python 3.12
 . .venv/bin/activate
-python -m pip install '.[ettin]'
+uv pip install --torch-backend cpu '.[ettin]'
 anagram detect examples/input.txt
 ```
 
@@ -46,19 +47,23 @@ tools are optional.
 
 ## Install options
 
-Run commands from `anagram/`. Ettin and Qwen require different Transformers
-versions, so install them in separate environments.
+Run commands from `anagram/` with the environment active. Ettin and Qwen
+require different Transformers versions, so use separate environments.
 
 | Task | Install |
 | --- | --- |
-| Read data, verify files or evaluate saved scores | `python -m pip install .` |
-| Ettin 0.4B, including generation and overlap checks | `python -m pip install '.[ettin]'` |
-| Qwen 0.8B on CPU | `python -m pip install '.[qwen-cpu]'` |
-| Qwen 0.8B on CUDA | `python -m pip install '.[qwen]'` |
-| Generation only | `python -m pip install '.[generation]'` |
-| Near-duplicate checks only | `python -m pip install '.[overlap]'` |
+| Read data, verify files or evaluate saved scores | `uv pip install .` |
+| Ettin 0.4B on CPU | `uv pip install --torch-backend cpu '.[ettin]'` |
+| Ettin 0.4B on CUDA | `uv pip install '.[ettin]'` |
+| Qwen 0.8B on CPU | `uv pip install --torch-backend cpu '.[qwen-cpu]'` |
+| Qwen 0.8B on CUDA | `uv pip install '.[qwen]'` |
+| Generation only | `uv pip install '.[generation]'` |
+| Near-duplicate checks only | `uv pip install '.[overlap]'` |
 
-For tests, run `python -m pip install '.[ettin,test]'` and `python -m pytest`.
+If you already have Python 3.11 or 3.12, you can also use
+`python3 -m venv .venv`, activate it and run `python -m pip install '.[ettin]'`.
+
+For tests, run `uv pip install '.[test]'` and `python -m pytest`.
 Dataset tests use the [local downloads](docs/data.md#getting-the-data).
 
 ## License

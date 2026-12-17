@@ -5,13 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
-from itertools import batched
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..data import examples, shards, write_parquet
+from ..data import batched, examples, shards, write_parquet
 from ..detector.checkpoints import config_path
 from ..manifest import load_manifest, manifest_hash, role_counts
 from ..preprocessing import Preprocessor

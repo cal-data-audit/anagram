@@ -26,7 +26,7 @@ For a single run without saving predictions, use
 
 ## Use your own detector
 
-Install the base package with `python -m pip install .`. Give your detector
+Install the base package with `uv pip install .`. Give your detector
 only the document text. Higher scores should indicate more AI involvement.
 Save two Parquet files with one row per `document_id` and a finite numeric
 `score`. Row order is arbitrary.
