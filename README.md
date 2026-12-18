@@ -18,7 +18,7 @@ the commands below. uv downloads Python if needed.
 git clone https://github.com/cal-data-audit/anagram.git
 cd anagram
 uv venv --python 3.12
-. .venv/bin/activate
+. .venv/bin/activate  # Windows PowerShell: .venv\Scripts\activate
 uv pip install --torch-backend cpu '.[ettin]'
 anagram detect examples/input.txt
 ```
