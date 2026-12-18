@@ -28,7 +28,8 @@ overlap = ["numba==0.65.0"]
 ettin = [
     "torch==2.14.0",
     "numba==0.65.0",
-    "fasttext-numpy2-wheel==0.9.2",
+    "fasttext-numpy2-wheel==0.9.2; sys_platform != 'win32'",
+    "fasttext-predict==0.9.2.4; sys_platform == 'win32'",
     "safetensors==0.8.0",
     "scikit-learn==1.9.1",
     "huggingface-hub==0.36.0",
@@ -38,7 +39,8 @@ ettin = [
 qwen-cpu = [
     "torch==2.14.0",
     "numba==0.65.0",
-    "fasttext-numpy2-wheel==0.9.2",
+    "fasttext-numpy2-wheel==0.9.2; sys_platform != 'win32'",
+    "fasttext-predict==0.9.2.4; sys_platform == 'win32'",
     "safetensors==0.8.0",
     "scikit-learn==1.9.1",
     "huggingface-hub==1.33.0",
@@ -50,7 +52,8 @@ qwen-cpu = [
 qwen = [
     "torch==2.14.0",
     "numba==0.65.0",
-    "fasttext-numpy2-wheel==0.9.2",
+    "fasttext-numpy2-wheel==0.9.2; sys_platform != 'win32'",
+    "fasttext-predict==0.9.2.4; sys_platform == 'win32'",
     "safetensors==0.8.0",
     "scikit-learn==1.9.1",
     "huggingface-hub==1.33.0",
