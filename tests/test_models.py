@@ -241,6 +241,7 @@ def test_language_model_checksum_and_offline_handling(monkeypatch, tmp_path):
         _model()
     monkeypatch.delenv("ANAGRAM_LID_MODEL")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Path.home() on Windows
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
     with pytest.raises(FileNotFoundError, match="assume-english"):
         _model()
